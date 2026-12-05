@@ -173,7 +173,16 @@ def check_containers(lock: dict, checks: Checks) -> None:
     else:
         checks.ok("worker containers", f"{len(worker_containers)}/{len(worker_containers)} running")
 
-    extra = sorted(c for c in running if c.startswith("agentteams") and c not in expected)
+    # The tracing stack (observability/tracing/) is a separate compose project on the same
+    # network; it is deliberate, not drift, so it must not dilute the "unexpected" signal.
+    known_extra_prefixes = ("agentteams-tracing-",)
+    extra = sorted(
+        c
+        for c in running
+        if c.startswith("agentteams")
+        and c not in expected
+        and not c.startswith(known_extra_prefixes)
+    )
     if extra:
         checks.warn("unexpected containers", f"{extra} (not in lock; harmless if intentional)")
 

@@ -33,6 +33,7 @@ DSH 的 workspace 是绑定目录的持久记录，session 的 `cwd` 在创建�
 - `scripts/smoke_task.py` 已能真派发 S-001 只读任务（经 Matrix admin 身份发消息给 Manager 房间，非 `agt message`）；**实跑结果：worker 真跑了，节点收口没发生**（§6.1 第 7–10 条）。
 - `chip-deep` 的 `ai/task-0003-path-authority` **已 rebase 并已推到 `origin`**（外部完成，非本 session）；PR 是否存在未知（本机无 `gh`、无 GitHub 网页登录）。
 - GitHub 访问已定方案：**GitHub App + token**，token 从环境变量 `github_pat` 取（`scripts/git_push.py` 负责注入，不落盘）；GitHub MCP 仍未配置。
+- 追踪已打通：本机自建 **Langfuse v3**（`observability/tracing/`，7 个容器，直连 OTLP 不经 Collector），Controller 配置 `revision=76135460…` 已 apply 到 5 个 Worker，实测一次真实 turn 产生 trace（`coverage=turn,model,tool`），`agt tracing list` 与 Dashboard `#console/governance/tracing` 均能查到。
 
 ---
 
@@ -228,6 +229,27 @@ docker start agentteams-worker-dev-lead agentteams-worker-repo-analyst agentteam
 python scripts/smoke.py
 ```
 
+### 4.5 追踪后端（2026-12-05 打通）
+
+平台自带 Tracing 页只负责展示与配置，存储是本机自建的 **Langfuse v3**（`observability/tracing/`）：
+
+| 项 | 值 |
+|:--|:--|
+| 栈 | `agentteams-tracing` compose，7 容器：postgres / clickhouse / redis / minio / minio-init / langfuse-web / langfuse-worker |
+| UI | `http://127.0.0.1:3030`（组织 `AgentPlatform`、项目 `chip-deep`） |
+| Worker 上报 | `OTEL_EXPORTER_OTLP_ENDPOINT=http://agentteams-langfuse-web:3000/api/public/otel`，Basic 认证头由 Controller 注入 |
+| 平台配置 | `revision=76135460-9f94-4dab-b7d0-049bd04d8649`，`mode=collector`（直连）、`captureContent=true`，已 apply 到 5 个 Worker |
+| 查询 | `agt tracing list --team chipdeep-squad`；Dashboard `#console/governance/tracing`（需管理员登录） |
+
+实测证据：给 `repo-analyst` 发一条「只回复 pong」，产生 trace `134d6195a27555d4c01d68ee71e6851f`
+（`repo-analyst / turn`，latency 2.747s，`coverage=turn,model,tool`，含 room/team/event 关联字段），
+`agt tracing list` 与 Controller `/api/v1/traces` 都能读到。
+
+桩点/坑（已写进 `observability/README.md` §7）：`LANGFUSE_INIT_ORG_ID` 缺了会静默跳过初始化；
+`api_keys.fast_hashed_secret_key` 与 `.env` secret 不一致时报 `Invalid credentials`；
+`apply` 必须带 `revision` 否则 409；Worker 要 `sleep`→`wake` 重建才拿到 OTEL 变量。
+
+---
 
 ---
 
