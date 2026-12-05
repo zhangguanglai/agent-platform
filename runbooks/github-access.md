@@ -5,9 +5,14 @@
 不写 remote URL，不进 shell history。
 
 ```powershell
-python scripts/git_push.py origin main --dry-run   # 先看会推什么
-python scripts/git_push.py origin main
+python scripts/git_push.py --branch ai/<name> --create --pr   # 推 ai 分支并自动开 PR（推荐路径）
+python scripts/git_push.py origin main --dry-run              # 先看会推什么（直推 main 会被保护拒绝）
+python scripts/git_push.py --branch ai/<name>                 # 只推分支，PR 自己开
 ```
+
+`main` 有分支保护（`Changes must be made through a pull request`），**任何直接推 main 都会被拒**，
+包括 owner 的 PAT。所以正常路径是：推 `ai/**` 分支 → `--pr` 自动开 PR → CI 跑
+`validate.yml` → 人类合并。Agent 不自动合并。
 
 ## 为什么不用 `git push` 裸调
 

@@ -24,11 +24,11 @@ DSH 的 workspace 是绑定目录的持久记录，session 的 `cwd` 在创建�
 
 ## 1. 一句话状态
 
-平台闭环**只跑通了一半**：派发与执行可用，Leader 收口不可用（S-001 实跑证据见 `evals/results/S-001-20261205-blocked.json`）；工作台仓脚手架已建成并通过门禁，剩下的是**给 token 补 Workflows 权限以完成首推、修收口缺陷、开 PR、接第二个应用**。
+平台闭环**只跑通了一半**：派发与执行可用，Leader 收口不可用（S-001 实跑证据见 `evals/results/S-001-20261205-blocked.json`）；工作台仓已推到 GitHub 并通过 CI（PR #1 等人类合并），剩下的是**修收口缺陷、合入主干、接第二个应用**。
 
 - 常驻 3 容器（controller/manager/dashboard）+ 5 Worker 容器按需启停；Manager 已切 DSH，`ready=true`（2026-12-05 复测）。
-- `AgentPlatform` 已 `git init`，P1 脚手架（profiles/skills/lock/render/smoke/ADR/policies/prompts/runbooks/evals）已落地并**完成 4 个 commit**；远端 `origin` 已配置为 `https://github.com/zhangguanglai/agent-platform`，**首推被 GitHub 拒绝**：fine-grained PAT 缺 Workflows 写权限（见 `runbooks/github-access.md`）。
-- 门禁已可自证：`scripts/selftest.py` 故意改坏配置，验证 `render.py` / `build_skills.py` 真的会 FAIL（7/7 通过）。
+- `AgentPlatform` 已 `git init`，P1 脚手架（profiles/skills/lock/render/smoke/ADR/policies/prompts/runbooks/evals）已落地；远端 `origin` = `https://github.com/zhangguanglai/agent-platform`；`main` 受保护，**改动走 `ai/**` 分支 + PR**（`scripts/git_push.py --branch ai/xxx --create --pr`）。PR **#1** 的 CI 已 10/10 通过，等人类合并。
+- 门禁已可自证：`scripts/selftest.py` 故意改坏配置，验证 `render.py` / `build_skills.py` 真的会 FAIL（8/8 通过，含“密钥扫描不误报任务 ID”）。
 - `scripts/smoke_task.py` 已能真派发 S-001 只读任务（经 Matrix admin 身份发消息给 Manager 房间，非 `agt message`）；**实跑结果：worker 真跑了，节点收口没发生**（§6.1 第 7–10 条）。
 - `chip-deep` 的 `ai/task-0003-path-authority` **已 rebase 并已推到 `origin`**（外部完成，非本 session）；PR 是否存在未知（本机无 `gh`、无 GitHub 网页登录）。
 - GitHub 访问已定方案：**GitHub App + token**，token 从环境变量 `github_pat` 取（`scripts/git_push.py` 负责注入，不落盘）；GitHub MCP 仍未配置。
@@ -298,11 +298,18 @@ python scripts/smoke.py
    - controller 重建后丢失；
    - 新工作台要把 skill 源纳入 `skills/src/`，启动时同步。
 
-5. **GitHub 首推被拒（token 权限）**
-   - 远端已配置；`git push` 报 `refusing to allow a Personal Access Token to create or update
-     workflow .github/workflows/validate.yml without workflow scope`；
-   - 原因不是历史或文件，是 fine-grained PAT 缺 **Workflows: Read and write**；
-   - 补权限后 `python scripts/git_push.py origin main` 即可，无需改写提交；
+5. **GitHub 推送：已解决权限，改走 PR**
+   - ~~首推被拒~~ ✅ 2026-12-05 已解决：PAT 补了 **Workflows: Read and write**，
+     `refusing to allow ... without workflow scope` 不再出现；
+   - 但 `main` 有分支保护（`Changes must be made through a pull request`），**直接推 main 仍被拒**；
+   - 现行路径：`python scripts/git_push.py --branch ai/<name> --create --pr` —— 推 `ai/**` 并自动开 PR，
+     人类合并；`main` 保持受保护。`scripts/git_push.py` 因此新增 `--branch/--create/--pr/--title/--body`；
+   - CI 首轮还踩了两个坑，都已修：
+     - `skills.lock.yaml hash/files stale`：`core.autocrlf=true` 让工作区是 CRLF、仓库是 LF，而哈希按原始字节算
+       → 改为哈希与打包前统一折叠 CRLF→LF，zip 用固定时间戳写入（`scripts/build_skills.py`），并加 `.gitattributes`（`* text=auto eol=lf`）；
+     - secret scan 假阳性：任务 ID 形如 `task-64ec0d...`，其中的 `sk-` 命中了 `sk-[A-Za-z0-9]{20,}`
+       → 正则加词边界，并在 `scripts/selftest.py` 增加“能抓真密钥、不误报任务 ID”的断言（假密钥用拼接构造，避免自测文件本身被扫中）；
+   - 当前状态：PR **#1**（`ai/bootstrap-platform` → `main`）**CI 10/10 绿**，等人类合并。
    - 机制与权限表见 `runbooks/github-access.md`。
 
 6. **Matrix 中文编码**
@@ -367,11 +374,11 @@ L2（补丁）只给 `prepare-skills` 竞态留了口子。对应的上游 issue
 3. 验证已固化：`python scripts/smoke.py` 全 PASS（含容器、digest、Worker、Team、Dashboard）。
 4. 达成：5 Worker Running、Team Active、`skillWarnings` 为空。
 
-### P1：建立 AgentPlatform 工作台 —— 🟢 7/8 完成，仅差远端
+### P1：建立 AgentPlatform 工作台 —— 🟢 8/8 完成，已推送并过 CI
 
 | # | 项 | 状态 |
 |:--|:--|:--|
-| 1 | `git init` + 远端 | 🟡 `git init -b main` + 3 个 commit；远端已配置 `origin https://github.com/zhangguanglai/agent-platform`；**首推被 GitHub 拒绝**（PAT 缺 Workflows 写权限），见 `runbooks/github-access.md` |
+| 1 | `git init` + 远端 | ✅ 远端 `origin https://github.com/zhangguanglai/agent-platform`；`main` 受保护 → 走 `ai/bootstrap-platform` 分支；PR **#1** CI 10/10 绿，等人类合并 |
 | 2 | 建目录 | ✅ profiles/skills/prompts/policies/versions/scripts/evals/runbooks/observability/tasks/patches/docs |
 | 3 | 迁 `chip-deep/docs/agent-squad/` 配置 | ✅ `profiles/chip-deep/{profile,team,human}.yaml` + `workers/*.yaml`（来源 commit `2892081`） |
 | 4 | 迁 `.agent/skills/src/` | ✅ 6 个技能 + `skills/dist/*.zip` + `skills/skills.lock.yaml` + `skills/builtin.yaml`（13 个上游内置技能登记） |
@@ -403,9 +410,10 @@ L2（补丁）只给 `prepare-skills` 竞态留了口子。对应的上游 issue
    - 上游缺陷的处置原则已定：`docs/adr/0002-upstream-defect-handling.md`（L0 观测 → L1 配置绕行 →
      L2 补丁 → L3 上游，默认停在 L1）；L0 的对账工具是 `scripts/closure_watch.py`；
    - 场景文档仍是 `evals/smoke/S-001-squad-minimal-loop.md`；平台缺陷细目见 §6.1 第 7–10 条。
-3. GitHub 访问 —— 🟡 方案已定：**GitHub App + token，取自环境变量 `github_pat`**；
-   `scripts/git_push.py` 单次注入、不落盘；`runbooks/github-access.md` 写清所需权限。
-   当前卡在 token 缺 **Workflows: Read and write**（仓库里有 `validate.yml`），补权限即可首推。
+3. GitHub 访问 —— 🟢 已跑通：**GitHub App + token，取自环境变量 `github_pat`**；
+   `scripts/git_push.py` 单次注入、不落盘（新增 `--branch/--create/--pr` 自动开 PR）；
+   `runbooks/github-access.md` 写清所需权限（Contents、Workflows、Pull requests 三项读写）。
+   `main` 受保护，直接推会被拒 → 统一走 `ai/**` + PR。首次 CI 已 10/10 通过。
 4. 把 `test_path_authority.py` 接入 chip-deep CI（未动，属业务仓；需要 PR 通道）。
 
 ### P3：接入 tradingagents
@@ -457,11 +465,14 @@ python -m ruff check . --no-cache
 ### GitHub 推送（已定方案：App + token，不落盘）
 
 ```powershell
-python scripts/git_push.py origin main --dry-run   # 看会推什么
-python scripts/git_push.py origin main             # token 从 $env:GITHUB_PAT 取，单次注入
+python scripts/git_push.py --branch ai/<name> --create --pr   # 推 ai 分支并自动开 PR（推荐）
+python scripts/git_push.py --branch ai/<name>                 # 只推分支，PR 手动开
+python scripts/git_push.py origin main --dry-run               # 看会推什么（直推 main 会被保护拒绝）
 ```
 
-- token 需要 **Workflows: Read and write**（仓库里有 `validate.yml`），否则 push 被拒；
+- token 需要 **Contents / Workflows / Pull requests** 三项 **Read and write**（仓库里有 `validate.yml`）；
+- `main` 受保护，直接推会被拒（`GH006: Protected branch update failed`），走 `ai/**` + PR；
+- PR 开好后 CI 会自动跑 `validate.yml`，绿灯后由人类合并（Agent 不自动合并）；
 - 权限表、轮换、GitHub App 换法见 `runbooks/github-access.md`。
 
 ### 平台任务冒烟（S-001）
@@ -559,7 +570,9 @@ P2 的当前入口是“S-001 闭环不通过”（见 §7 P2.2 与 §6.1 第 7�
 6. 平台隔离级别：L1 共享 / L2 命名空间 / L3 实例隔离？
 7. 是否把 `docs/agent-squad` 从 `chip-deep` 完全移出（现已由 `profiles/chip-deep/` 接管）？
 8. 是否把 `.agent/tasks` 保留在业务仓（建议保留，便于 PR 审计）？
-9. ~~GitHub 访问方式~~ ✅ 已定：GitHub App + token，取环境变量 `github_pat`；首推被拒是权限项缺失，不是方案变更（补 `Workflows: Read and write`）。
+9. ~~GitHub 访问方式~~ ✅ 已定并跑通：GitHub App + token，取环境变量 `github_pat`；权限补齐后 PR #1 已开出且 CI 全绿。
+10. **PR #1 谁来合**：`main` 受保护、CI 已过，合并是人类的动作（Agent 不自动合并）。
+11. **`ai/bootstrap-platform` 是否作为长期分支策略**：后续每个平台改动都走 `ai/<change>` + PR，还是要一个 `platform-backlog` 分支？
 10. **新问题**：S-001 暴露的 Leader 收口缺陷（§6.1 第 9、10 条）要不要改上游（给 AgentTeams 提 issue 或打补丁）？不改就只能靠人工唤醒与人工推进节点。
 
 ---
