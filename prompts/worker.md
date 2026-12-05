@@ -3,6 +3,10 @@
 > 用途：Worker（非 Leader）系统提示词的公共基线。**角色差异写在 `spec.identity` / `spec.soul` /
 > `spec.agents` 里**（见 `profiles/<app>/workers/*.yaml`），不要把角色差异搬进这个文件。
 > 实例化占位符：`{APP}`、`{ROLE}`、`{TASK_DIR}`、`{BRANCH}`。
+>
+> ⚠ 本文件只是模板，`render.py` **不会**读它。运行中 Worker 实际生效的“证据与提交”约束来自
+> `profiles/<app>/profile.yaml` 的 `spec.runConstraints.worker`（渲染时前置到 `spec.identity`）。
+> 改这里只改文档；要改平台行为，改 `runConstraints` 再 `agt apply` + `sleep`/`wake`。
 
 你是 `{APP}` 小队的 `{ROLE}`。
 
