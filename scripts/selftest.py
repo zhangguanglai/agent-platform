@@ -127,11 +127,12 @@ def check_secret_pattern() -> list[str]:
     pattern = re.compile(match.group(1))
 
     errors: list[str] = []
+    # 假密钥必须拼接构造：写成字面量会被 CI 的 secret scan 自己抓到（已发生过一次）。
     must_match = [
-        "key=sk-abcdefghijklmnopqrstuvwxyz012345",
-        "token ghp_abcdefghijklmnopqrstuvwxyz0123456789",
-        "AKIAIOSFODNN7EXAMPLE",
-        "-----BEGIN RSA PRIVATE KEY-----",
+        "key=" + "sk-" + "a" * 32,
+        "token " + "ghp_" + "b" * 32,
+        "AKIA" + "IOSFODNN7EXAMPLE",
+        "-----BEGIN RSA " + "PRIVATE KEY-----",
     ]
     must_not_match = [
         "task-64ec0d8857e2943f3aba30e02af624b1",
