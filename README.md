@@ -21,6 +21,8 @@ python scripts/selftest.py            # 反证：故意改坏配置，确认上�
 python scripts/smoke_task.py          # S-001 派发冒烟（默认 dry-run，只打印将要发什么）
 python scripts/smoke_task.py --apply  # 真派发：以 admin 身份给 Manager 房间发只读任务并等结果
 python scripts/git_push.py origin main --dry-run   # 先看会推什么（token 从 $env:GITHUB_PAT 取）
+python scripts/closure_watch.py         # 只读：列出平台侧卡住的任务/节点/未投递的 handoff
+python scripts/dispatch_probe.py --worker dev-lead   # 只读：worker 里“已接收但从未派发”的 Matrix 输入
 ```
 
 应用资源清单（先 Worker → Team → Human）：

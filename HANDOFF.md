@@ -421,9 +421,40 @@ python scripts/smoke.py
       task 事件被丢弃），要么是 runtime 的 room 白名单只含它“当前在工作”的房间。
       要回答这个，需要 DSH adapter 的 Matrix 同步日志 —— 目前 worker 日志只记事件、不记被丢弃的消息。
 
-以上第 7–14 条的处置原则见 `docs/adr/0002-upstream-defect-handling.md`：默认停在 L1（配置绕行），
-L2（补丁）只给 `prepare-skills` 竞态留了口子。对应的上游 issue 草稿已写好、**尚未提交**，在
-`docs/upstream-issues/`（清单见该目录 README）；提交后要把 issue 链接补回本表第 7–10 条。
+15. **读代码确认：消息被“收进来”了，是从未派发；而每个跳过分支都不打日志**（2026-12-05 20:20–20:40）
+    - 读了 `matrix_bridge.py`（79 KB）、`worker_matrix_state.py`、`worker_matrix_raw.py`、`matrix_channel.py`、
+      `task_coordination.py`，全部只读，副本在 `.tmp/bridge/` 与 `.tmp/lib/`（不入库）；
+    - 真正的 Matrix 轮询在 **Python bridge**（容器内 `pid 9 = matrix_bridge.py`），不是 DSH adapter；
+      `runner.js` 只是每次任务起一个 headless run；
+    - 输入进队列：`RawWorkerSync.poll()` → `matrix.sync(...)` → `POST runtime/matrix {action:"ingest"}`，
+      controller 的 `state.pending` 里多一行；
+    - 派发：`pending_sources(snapshot)` 过滤 → `start_room(room, run_message)` →
+      `recover_message()` 第一句就是 `matrix.message_claim(key)`（会写 `native_commit`）；
+    - 实测（新增只读工具 `python scripts/dispatch_probe.py --worker dev-lead`）：
+      `pending inputs: 16  claimed: 8`；8 条未领取的全是 `@manager` 发进 Leader 个人房间的 `intent=message`、
+      `gaps=False`、`room_type=personal`；用 bridge 自己的 `managed_matrix_event()` 求值得到
+      **`dispatch_verdict=['message', null]`（可派发）**，但 `native_commit` 一直是 `null`；
+    - `native_commit: null` 是决定性证据：claim 是 `recover_message()` 的第一句，所以它**从未被执行**；
+      卡点在 `pending_sources()` 的过滤，或 `room not in running` 之前；
+    - 而 `pending_sources()` 的 6 个 `continue` **全部是裸 continue、没有任何 `trace_event`**，
+      `recover_message()` 对 `mode == "deliver"` 也是静默 `return` —— “健康但空闲”与“静默丢弃工作”
+      在日志上完全同形，这本身就是缺陷；
+    - 旁证：bridge 线程数恒为 2（主线程 + health），没有房间线程 ⇒ 不是卡住，是没走到；
+      `/healthz` 由独立线程提供、ok 不代表主循环在派发；`sleep`/`wake` 后积压依旧 `native_commit: null`；
+      新消息仍在 ingest（pending 14→15→16），说明 sync 活着、**只是不派发**；
+    - 对比：`repo-analyst` 的 4 条输入全部 `claimed`（任务路径正常），不是全平台故障，
+      问题集中在“个人房间里的普通消息”这条路径（或该 worker 的 `joined`/`gaps` 快照）；
+    - 落盘：`docs/upstream-issues/agentteams-03-ingested-inputs-never-dispatched.md`；
+      `scripts/dispatch_probe.py`（容器内只读运行，绝不调用 claim/ingest，不扰动正在跑的任务）；
+    - 下一步二选一（待拍板）：①按 ADR-0002 的 L2 门槛，在那 6 个 `continue` 各加一行
+      `trace_event("matrix.input.skipped", room_id=…, event_id=…, reason=…)`，重建镜像锁 digest，
+      一次性看清是哪个分支；②按现状提上游 issue，把“可观测性缺失”本身作为需求提给 AgentTeams。
+      **不建议**在没有 trace 的情况下盲改派发逻辑。
+
+以上第 7–15 条的处置原则见 `docs/adr/0002-upstream-defect-handling.md`：默认停在 L1（配置绕行），
+L2（补丁）只给 `prepare-skills` 竞态与「跳过分支加一行 trace」留了口子。上游 issue 草稿现有 5 份
+（新增 `agentteams-03-ingested-inputs-never-dispatched.md`），均**尚未提交**，在 `docs/upstream-issues/`
+（清单见该目录 README）；提交后要把 issue 链接补回本表第 7–10 条。
 
 
 ### 6.2 业务层
