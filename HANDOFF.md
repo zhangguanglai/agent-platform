@@ -396,6 +396,8 @@ python scripts/smoke.py
        worker 真实执行只读 git 命令（30+ 次 `bash` 调用）→ `chip-deep` 全程无写入（`git status --short` 为空）；
      - 未通过的部分：执行节点收口（停在 `assigned`）、Leader 会话恢复报错、下游 `verify` 永远不被触发；
    - 因此 S-001 的判定是 **“派发与执行可用，收口与复核不可用”**，人工步骤（唤醒 worker、推进节点）目前不可省；
+   - 上游缺陷的处置原则已定：`docs/adr/0002-upstream-defect-handling.md`（L0 观测 → L1 配置绕行 →
+     L2 补丁 → L3 上游，默认停在 L1）；L0 的对账工具是 `scripts/closure_watch.py`；
    - 场景文档仍是 `evals/smoke/S-001-squad-minimal-loop.md`；平台缺陷细目见 §6.1 第 7–10 条。
 3. GitHub 访问 —— 🟡 方案已定：**GitHub App + token，取自环境变量 `github_pat`**；
    `scripts/git_push.py` 单次注入、不落盘；`runbooks/github-access.md` 写清所需权限。
