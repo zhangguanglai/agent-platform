@@ -355,7 +355,26 @@ python scripts/smoke.py
     - 反复以 admin 登录会被 homeserver 打 **429 Too Many Requests**，持续数分钟；
     - 诊断时优先用 worker/manager 容器里已有的 `AGENTTEAMS_*_MATRIX_TOKEN` 读房间，不要反复登录。
 
-以上第 7–10 条的处置原则见 `docs/adr/0002-upstream-defect-handling.md`：默认停在 L1（配置绕行），
+12. **运行约束注入 identity 后的重跑：换了失败点，仍未闭环**（2026-12-05 18:22–18:50 实测）
+    - 重跑方式：`python scripts/smoke_task.py --apply --prewake --timeout 1500 --poll 20`；
+    - 主任务 `task-d59012198ad5fce9ffa8f6f26ce2a5f7` 创建成功，但 **Leader 没有建出任何节点**：
+      25 分钟里 `status=planned`、`nodes=[]`，脚本判 `verdict=timeout`
+      （证据 `evals/results/S-001-20261205T104754Z.json`）；
+    - 与此同时，唤醒 Worker 让**上一轮**卡死的 `task-64ec0d88...` 复活：`repo-analyst` 在 18:21 真的跑完并
+      `submitted`（产物 `raw-output.txt` 42 KB / `report.md`），说明「唤醒 → worker 能干活」这条链是通的；
+    - `dev-lead` 在 18:23:27 跑完 7 次 `bash` 后 `turn.failed`
+      `dsh: UNKNOWN: Message is not admitted for normal inference or tools`（`event_id: recovery:...`，
+      与第 9 条同一类），此后不再处理任何消息；
+    - 手动 `sleep` → `wake` 恢复 Leader 后，它确实接回了消息并继续调工具（18:48:50–18:49:19），
+      但以 `inference.interrupted :: {"message": "work requires delivery or verification, or is terminal"}`
+      结束 —— 平台认为这个工作项不接受该动作；
+    - 关键结论：**`sleep`/`wake` 只能救“会话坏了”，救不了“主任务停在 planned”**；
+      平台不会把已创建的 planned 主任务重新投递给重启后的 Leader，于是任务变成死单；
+    - 对 S-001 的含义：这不再是“派发顺序没写对”，而是 DSH 会话状态机 + 平台任务状态机之间的空洞；
+      `spec.runConstraints` 里“先 wake 再派发”的约束**不足以**让闭环成立，需要平台侧的 redelivery 或对账器；
+    - 已知代价：这轮留下了 6 个 `planned`、1 个 `blocked` 任务（含本轮的超时单），尚无自动清理。
+
+以上第 7–12 条的处置原则见 `docs/adr/0002-upstream-defect-handling.md`：默认停在 L1（配置绕行），
 L2（补丁）只给 `prepare-skills` 竞态留了口子。对应的上游 issue 草稿已写好、**尚未提交**，在
 `docs/upstream-issues/`（清单见该目录 README）；提交后要把 issue 链接补回本表第 7–10 条。
 
@@ -402,7 +421,12 @@ L2（补丁）只给 `prepare-skills` 竞态留了口子。对应的上游 issue
 ### P2：修复平台闭环的薄弱点
 
 1. ~~锁 Manager/DSH 镜像 digest~~ ✅ Manager 已切 `deepseek-harness:v1.2.9` 并锁 digest；`requireManagerReady: true` 纳入 smoke。
-2. “Manager/Leader 创建并派发任务”的 smoke —— 🟡 **已自动化并实跑，闭环未通过**
+2. “Manager/Leader 创建并派发任务”的 smoke —— 🔴 **重跑仍失败，失败点后移**
+   - 第一次实跑（16:52）：派发到 `assigned` 就停住（等待唤醒），闭环断在“没人唤醒 Worker”；
+   - 第二次实跑（18:22，已注入 `spec.runConstraints` 并 `sleep`/`wake` 全队）：主任务建成但
+     Leader **连节点都没建**，25 分钟后仍 `planned`（`evals/results/S-001-20261205T104754Z.json`）；
+     手动 `sleep`→`wake` 后 Leader 能接消息，但被
+     `work requires delivery or verification, or is terminal` 挡住 —— 详见 §6.1 第 12 条；
    - `scripts/smoke_task.py`：默认 dry-run，`--apply` 真派发，`--prewake` 先唤醒全队；
      以 Matrix admin 身份给 Manager 房间发只读任务，轮询任务终态并校验证据，结果写 `evals/results/S-001-*.json`；
    - **实跑结论（2026-12-05，见 `evals/results/S-001-20261205-blocked.json`）**：
