@@ -24,10 +24,11 @@ DSH 的 workspace 是绑定目录的持久记录，session 的 `cwd` 在创建�
 
 ## 1. 一句话状态
 
-平台闭环**只跑通了一半**：派发与执行可用，Leader 收口不可用（S-001 实跑证据见 `evals/results/S-001-20261205-blocked.json`）；工作台仓已推到 GitHub 并通过 CI（PR #1 等人类合并），剩下的是**修收口缺陷、合入主干、接第二个应用**。
+平台闭环**只跑通了一半**：派发与执行可用，Leader 收口不可用（S-001 实跑证据见 `evals/results/S-001-20261205-blocked.json`）；工作台仓已推到 GitHub 并通过 CI（PR #1、#2 均已合并进 `main`），剩下的是**修收口缺陷、接第二个应用**。
 
 - 常驻 3 容器（controller/manager/dashboard）+ 5 Worker 容器按需启停；Manager 已切 DSH，`ready=true`（2026-12-05 复测）。
-- `AgentPlatform` 已 `git init`，P1 脚手架（profiles/skills/lock/render/smoke/ADR/policies/prompts/runbooks/evals）已落地；远端 `origin` = `https://github.com/zhangguanglai/agent-platform`；`main` 受保护，**改动走 `ai/**` 分支 + PR**（`scripts/git_push.py --branch ai/xxx --create --pr`）。PR **#1** 的 CI 已 10/10 通过，等人类合并。
+- `AgentPlatform` 已 `git init`，P1 脚手架（profiles/skills/lock/render/smoke/ADR/policies/prompts/runbooks/evals）已落地；远端 `origin` = `https://github.com/zhangguanglai/agent-platform`；`main` 受保护，**改动走 `ai/**` 分支 + PR**（`scripts/git_push.py --branch ai/xxx --create --pr`）。PR **#1**、**#2** 均已合并，`main` CI 全绿。
+- 运行约束已从“文档里的提示词”变成**线上 Worker 的 identity**：`spec.runConstraints` 由 `render.py` 注入，2026-12-05 已 `agt apply` 并对 5 个 Worker `sleep`→`wake` 生效（派发前 `ensure-ready`、同 Worker 串行、恢复用 `sleep`→`wake` 不重发）。
 - 门禁已可自证：`scripts/selftest.py` 故意改坏配置，验证 `render.py` / `build_skills.py` 真的会 FAIL（8/8 通过，含“密钥扫描不误报任务 ID”）。
 - `scripts/smoke_task.py` 已能真派发 S-001 只读任务（经 Matrix admin 身份发消息给 Manager 房间，非 `agt message`）；**实跑结果：worker 真跑了，节点收口没发生**（§6.1 第 7–10 条）。
 - `chip-deep` 的 `ai/task-0003-path-authority` **已 rebase 并已推到 `origin`**（外部完成，非本 session）；PR 是否存在未知（本机无 `gh`、无 GitHub 网页登录）。
@@ -85,7 +86,7 @@ ai/task-0003-path-authority
 - 剩余动作：开 Draft PR（需 GitHub 访问权限）。本机无 `gh`、无 GitHub token，PR 状态未知。
 - 本地 `main` 仍落后 8 个提交，需要 `git pull --ff-only` 更新（不影响 `ai/` 分支）。
 
-### 3.2 `AgentPlatform`（工作台仓，已建，待首提交）
+### 3.2 `AgentPlatform`（工作台仓，已建，已推 GitHub，PR #1/#2 已合并）
 
 路径：`D:\MyWorkspace\agent-platform`（**小写**；旧文档里的 `D:\MyWorkspace\AgentPlatform` 不存在）。
 
@@ -121,11 +122,13 @@ agent-platform/
 ├─ policies/{permissions.yaml,branch-protection.md,approval-matrix.md}
 ├─ tasks/templates/               # spec/acceptance/plan/progress/test-report/review/result
 ├─ evals/{smoke,scenarios}/       # S-001 平台闭环、S-002 task-0003 复演
-├─ scripts/{render,build_skills,smoke,selftest,import_legacy_squad}.py
-├─ runbooks/{install,apply-profile,upgrade,incident,rollback}.md
+├─ evals/results/                 # 实跑证据（S-001-*.json）
+├─ scripts/{render,build_skills,smoke,smoke_task,closure_watch,selftest,git_push,import_legacy_squad}.py
+├─ runbooks/{install,apply-profile,upgrade,incident,rollback,github-access}.md
 ├─ observability/README.md
 ├─ patches/README.md              # 上游补丁流程（当前无补丁）
-├─ docs/adr/0001-four-plane-architecture.md
+├─ docs/adr/{0001-four-plane-architecture,0002-upstream-defect-handling}.md
+├─ docs/upstream-issues/          # 4 份待提交的上游 issue 草稿
 └─ .github/workflows/validate.yml # 只读 CI：render + skills lock + selftest + offline smoke + 禁止入库扫描
 ```
 
@@ -378,7 +381,7 @@ L2（补丁）只给 `prepare-skills` 竞态留了口子。对应的上游 issue
 
 | # | 项 | 状态 |
 |:--|:--|:--|
-| 1 | `git init` + 远端 | ✅ 远端 `origin https://github.com/zhangguanglai/agent-platform`；`main` 受保护 → 走 `ai/bootstrap-platform` 分支；PR **#1** CI 10/10 绿，等人类合并 |
+| 1 | `git init` + 远端 | ✅ 远端 `origin https://github.com/zhangguanglai/agent-platform`；`main` 受保护 → 一律 `ai/**` + PR；**PR #1、#2 已合并**，`main` CI 全绿 |
 | 2 | 建目录 | ✅ profiles/skills/prompts/policies/versions/scripts/evals/runbooks/observability/tasks/patches/docs |
 | 3 | 迁 `chip-deep/docs/agent-squad/` 配置 | ✅ `profiles/chip-deep/{profile,team,human}.yaml` + `workers/*.yaml`（来源 commit `2892081`） |
 | 4 | 迁 `.agent/skills/src/` | ✅ 6 个技能 + `skills/dist/*.zip` + `skills/skills.lock.yaml` + `skills/builtin.yaml`（13 个上游内置技能登记） |
@@ -415,6 +418,19 @@ L2（补丁）只给 `prepare-skills` 竞态留了口子。对应的上游 issue
    `runbooks/github-access.md` 写清所需权限（Contents、Workflows、Pull requests 三项读写）。
    `main` 受保护，直接推会被拒 → 统一走 `ai/**` + PR。首次 CI 已 10/10 通过。
 4. 把 `test_path_authority.py` 接入 chip-deep CI（未动，属业务仓；需要 PR 通道）。
+5. 运行约束进 identity —— ✅ 2026-12-05 已生效（线上）
+   - 问题：`prompts/*.md` 只是模板，`render.py` 不读；运行中 Worker 的 `identity` 来自已 apply 的 YAML，
+     所以改提示词文件对平台**零影响**。
+   - 做法：新增 `spec.runConstraints.{leader,worker}`（`profiles/chip-deep/profile.yaml`，单一来源），
+     `render.py` 校验（未知键/空值报错）后按角色拼到每个 Worker 的 `identity` 之前；
+     注入文本用 `LiteralStr` 保留 `|` 块样式（PyYAML 遇到续行带缩进会退化成双引号单行）。
+   - 内容：leader 五条（派发前 `agt get workers` → `wake` → `wait-ready` 再交节点；同一 Worker 串行；
+     先 `agt task get` 核实再判卡死；`sleep`→`wake` 重建会话且**不重发原消息**；禁 `docker start`）；
+     worker 三条（result 必须带 `executions[].id`；结论附命令与输出；只读任务不写文件）。
+   - 上线动作：`agt apply -f build/chip-deep/agentteams.yaml` → 7 个资源 `configured` →
+     5 个 Worker 逐个 `sleep`→`wake` → `agt get workers -o json` 五个 identity 均含“平台运行约束”，
+     重启后 3 分钟日志无 `inference.failed` / `refusing to replace`；`smoke.py` 0 error / 0 warning。
+   - 回滚：`git revert` 该提交 → `render.py` → `agt apply` → `sleep`/`wake`（身份是纯文本，无状态迁移）。
 
 ### P3：接入 tradingagents
 

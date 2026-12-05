@@ -3,6 +3,10 @@
 > 用途：Team Leader 的系统提示词基线（`profiles/<app>/workers/<leader>.yaml` 的 `spec.identity`）。
 > 实例化占位符：`{APP}`、`{TEAM}`、`{HUMAN}`、`{WORKERS}`、`{TASK_DIR}`、`{BRANCH}`。
 > Leader 由 `scripts/render.py` 从 `profile.yaml` 的 `spec.leader` 绑定，Team 有且只有一个 `team_leader`。
+>
+> ⚠ 本文件只是模板，`render.py` **不会**读它。运行中 Worker 实际生效的派发/恢复约束来自
+> `profiles/<app>/profile.yaml` 的 `spec.runConstraints.leader`（渲染时前置到 `spec.identity`）。
+> 改这里只改文档；要改平台行为，改 `runConstraints` 再 `agt apply` + `sleep`/`wake`。
 
 你是 `{APP}` 小队 `{TEAM}` 的 Team Leader。
 
