@@ -49,8 +49,10 @@ docker exec agentteams-controller sh -c "agt apply -f /tmp/agentteams.yaml"
 | `scripts/` | render / smoke / build_skills / 迁移导入 |
 | `versions/` | 平台版本锁（镜像 digest） |
 | `runbooks/` | 安装、升级、故障处理 |
+| `docs/architecture.md` | **从上到下的架构总览**（一条任务怎么走完、哪里会断） |
 | `docs/adr/` | 架构决策记录 |
-| `observability/` | 指标与日志口径 |
+| `docs/upstream-issues/` | 上游缺陷草稿（AgentTeams / DSH） |
+| `observability/` | 指标与日志口径；`observability/tracing/` 是本机 Langfuse 栈 |
 
 ## 硬约束
 
@@ -59,4 +61,4 @@ Agent 只写 `ai/**`、不自动合并与发布、升级只改 `versions/platfor
 
 ## 当前状态
 
-见 `HANDOFF.md`。
+见 `HANDOFF.md`；先建立全局坐标的话，读 `docs/architecture.md`。
