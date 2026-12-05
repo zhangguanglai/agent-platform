@@ -1,0 +1,10 @@
+# 统一文本行尾：仓库存 LF，任何平台检出都是 LF。
+# 没有这条时，Windows（core.autocrlf=true）检出的 CRLF 会污染 skills.lock.yaml 的 sha256，
+# 本机通过、Linux CI 必然失败（已真实发生过一次，见 commit 说明）。
+* text=auto eol=lf
+
+# 二进制，禁止任何转换
+*.zip binary
+*.png binary
+*.jpg binary
+*.ico binary
