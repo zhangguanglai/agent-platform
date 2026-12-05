@@ -1,0 +1,35 @@
+{
+  "task_id": "task-e7b23233f96e99d55b4b3ff5c795bc5d",
+  "team": "chipdeep-squad",
+  "leader": "dev-lead",
+  "title": "S-001 smoke: chip-deep HEAD 与最近 3 条提交只读汇报",
+  "status": "planned",
+  "verdict": "handoff_not_delivered",
+  "nodes": [],
+  "room_id": null,
+  "notifications": {
+    "handoff": {
+      "status": "queued",
+      "recipient": "dev-lead",
+      "eventId": "e16282f6805f65ebb442d90758a22c85"
+    }
+  },
+  "leader_runtime": {
+    "boot_id": "889177d1307846718b90eabcd5c7deac",
+    "last_event": "runtime.ready (2026-12-05T11:00:06.227745+00:00)",
+    "events_after_task_created": 0
+  },
+  "manager": {
+    "message_received_at": "2026-12-05T11:00:18.099401+00:00",
+    "task_tool_call": "mcp__teamharness__task (tool.end status=completed at 11:00:38.730Z)",
+    "reply_sent_at": "2026-12-05T11:00:42.330459+00:00"
+  },
+  "started_at": "2026-12-05T11:00:00+00:00",
+  "finished_at": "2026-12-05T11:07:00+00:00",
+  "notes": [
+    "主任务建成即没有 roomId（对照 task-64ec0d88 有 room !Vv2nJlDwJzwQXcTIWF）。",
+    "handoff 停在 queued，dev-lead 在 runtime.ready 之后没有任何事件，说明消息从未投递到 Leader。",
+    "这不是 Leader 推理失败：它连一次模型调用都没有发起。",
+    "清理前 4 个死单（task-64ec / 5da7 / d590 / fd53）已 cancel，任务表只剩 1 个 blocked 节点与 1 个非本流程的 planned 周报任务。"
+  ]
+}
