@@ -14,6 +14,7 @@
 | `agentteams-02-node-status-never-written-back.md` | AgentTeams | Worker 跑完了，节点还是 `assigned` | 高（阻断收口与验收） |
 | `dsh-01-prepare-skills-dir-race.md` | DSH / teamharness 适配层 | 并发唤醒后 `refusing to replace unmarked skill directory` | 中（可串行绕行） |
 | `dsh-02-session-recovery-message-not-admitted.md` | DSH | 容器重启后会话恢复失败，且重发会再命中 | 中（可 sleep→wake 绕行） |
+| `agentteams-03-ingested-inputs-never-dispatched.md` | AgentTeams | 消息已 ingest 进 `runtime/matrix` 却永不 claim，且所有跳过分支都不打日志 | 高（静默丢工作、不可观测） |
 
 证据都来自本仓 `evals/results/S-001-*.json` 与 `docker logs`，时间戳是 UTC。
 
