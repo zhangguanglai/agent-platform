@@ -1,0 +1,32 @@
+# 平台运行产物（可重建，不入库）
+build/
+.tmp/
+*.log
+*.tmp
+
+# 密钥与数据（硬约束：永不提交）
+.env
+.env.*
+!.env.example
+secrets/
+*.db
+*.sqlite
+*.sqlite3
+data/
+*_token
+*token*.txt
+agentteams-manager.env
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+
+# 编辑器 / 系统
+.idea/
+.vscode/
+Thumbs.db
+desktop.ini

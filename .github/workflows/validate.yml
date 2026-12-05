@@ -1,0 +1,51 @@
+name: validate
+
+# 平台仓的唯一 CI 门禁：只做静态校验，不需要 Docker，也不接触任何密钥。
+# 运行态冒烟（scripts/smoke.py 带 docker/agt）留给人在平台主机上跑。
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  static:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install deps
+        run: python -m pip install --upgrade pip pyyaml
+
+      - name: Render check
+        run: python scripts/render.py --check
+
+      - name: Skills lock check
+        run: python scripts/build_skills.py --check
+
+      - name: Offline smoke
+        run: python scripts/smoke.py --offline
+
+      - name: No secrets committed
+        run: |
+          if git grep -nIE '(sk-[A-Za-z0-9]{20,}|ghp_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|BEGIN (RSA|OPENSSH) PRIVATE KEY)' -- . ':!*.md'; then
+            echo "::error::possible secret committed"
+            exit 1
+          fi
+          echo "no obvious secrets"
+
+      - name: No data or env files tracked
+        run: |
+          bad=$(git ls-files | grep -E '(^|/)(data/|\.env$|.*\.db$|.*\.sqlite$)' || true)
+          if [ -n "$bad" ]; then
+            echo "::error::forbidden tracked files:"; echo "$bad"; exit 1
+          fi
+          echo "no forbidden files"

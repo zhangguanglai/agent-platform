@@ -1,0 +1,31 @@
+apiVersion: agentplatform.io/v1
+kind: SkillsLock
+metadata:
+  name: skills
+  note: 由 scripts/build_skills.py 生成，勿手改；用于核对 dist 与 src 是否一致
+spec:
+  skills:
+    chipdeep-guardrails:
+      sha256: 84dcd601675904e5e230a7453cec4200bc3fb05826ee9a516946b78655972413
+      files:
+      - SKILL.md
+    chipdeep-independent-verification:
+      sha256: 1a54b751741701ef5418258d35bdb87b286e7ce8b64b8d90d6bafcbf85a0b5b9
+      files:
+      - SKILL.md
+    chipdeep-pr-review:
+      sha256: 1b97a2047aa3420a3fda29673c0756612ae5844e2bf5f69450ab73ccd58c0a8b
+      files:
+      - SKILL.md
+    chipdeep-python-refactor:
+      sha256: 6a31b4161872727c012f76ba4305d26570993bad9fafe0f6ffcfbab8b62f0207
+      files:
+      - SKILL.md
+    chipdeep-repo-recon:
+      sha256: ceb3bda6d4ed0639026eebff699b248b2669430753a4f42a298a6b7cd63823f4
+      files:
+      - SKILL.md
+    chipdeep-test-map:
+      sha256: 89dac918e4fd0286ec9b0b6f33fb8a9b053380396e06bc01a847f88bf2e6186c
+      files:
+      - SKILL.md

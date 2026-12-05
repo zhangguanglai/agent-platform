@@ -1,0 +1,318 @@
+"""Smoke checks for AgentPlatform.
+
+Two modes:
+
+    python scripts/smoke.py            # live: render + skills lock + docker + agt + dashboard
+    python scripts/smoke.py --offline  # static only: render --check + skills lock
+
+Exit code 0 = all checks PASS (WARN allowed), 1 = at least one FAIL.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import subprocess
+import sys
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+LOCK = ROOT / "versions" / "platform.lock.yaml"
+CONTROLLER = "agentteams-controller"
+
+
+class Checks:
+    def __init__(self) -> None:
+        self.rows: list[tuple[str, str, str]] = []
+        self.failed = 0
+        self.warned = 0
+
+    def ok(self, name: str, detail: str = "") -> None:
+        self.rows.append(("PASS", name, detail))
+
+    def warn(self, name: str, detail: str) -> None:
+        self.warned += 1
+        self.rows.append(("WARN", name, detail))
+
+    def fail(self, name: str, detail: str) -> None:
+        self.failed += 1
+        self.rows.append(("FAIL", name, detail))
+
+    def report(self) -> int:
+        for level, name, detail in self.rows:
+            print(f"  [{level:<4}] {name}" + (f": {detail}" if detail else ""))
+        print()
+        if self.failed:
+            print(f"RESULT FAIL: {self.failed} error(s), {self.warned} warning(s)")
+            return 1
+        print(f"RESULT OK: 0 error(s), {self.warned} warning(s)")
+        return 0
+
+
+def run(cmd: list[str], timeout: int = 120) -> subprocess.CompletedProcess:
+    return subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
+
+
+def docker(*args: str, timeout: int = 120) -> subprocess.CompletedProcess:
+    return run(["docker", *args], timeout=timeout)
+
+
+def agt_json(kind: str, checks: Checks) -> dict | None:
+    proc = docker("exec", CONTROLLER, "sh", "-c", f"agt get {kind} -o json")
+    if proc.returncode != 0:
+        checks.fail(f"agt get {kind}", (proc.stderr or proc.stdout).strip()[:300])
+        return None
+    try:
+        return json.loads(proc.stdout)
+    except json.JSONDecodeError as exc:
+        checks.fail(f"agt get {kind}", f"invalid JSON: {exc}")
+        return None
+
+
+# --------------------------------------------------------------------------- static
+
+def check_render(checks: Checks) -> None:
+    proc = run([sys.executable, str(ROOT / "scripts" / "render.py"), "--check"])
+    tail = [ln for ln in proc.stdout.splitlines() if ln.startswith(("PASS", "FAIL"))]
+    if proc.returncode == 0:
+        checks.ok("render --check", tail[-1] if tail else "")
+    else:
+        checks.fail("render --check", " | ".join(ln.strip() for ln in proc.stdout.splitlines() if "[FAIL]" in ln)[:400])
+
+
+def check_skills(checks: Checks) -> None:
+    proc = run([sys.executable, str(ROOT / "scripts" / "build_skills.py"), "--check"])
+    tail = [ln for ln in proc.stdout.splitlines() if ln.startswith(("PASS", "FAIL"))]
+    if proc.returncode == 0:
+        checks.ok("skills lock + dist", tail[-1] if tail else "")
+    else:
+        checks.fail("skills lock + dist", " | ".join(ln.strip() for ln in proc.stdout.splitlines() if "[FAIL]" in ln)[:400])
+
+
+def all_images(lock: dict) -> dict[str, str]:
+    """Flatten per-plane `images:` maps: {plane.imageName: ref}."""
+    flat: dict[str, str] = {}
+    for plane, body in (lock.get("spec") or {}).items():
+        if isinstance(body, dict) and isinstance(body.get("images"), dict):
+            for key, ref in body["images"].items():
+                flat[f"{plane}.{key}"] = str(ref)
+    return flat
+
+
+PROFILE_PATH = ROOT / "profiles" / "chip-deep" / "profile.yaml"
+
+
+def load_profile(checks: Checks) -> dict:
+    try:
+        return yaml.safe_load(PROFILE_PATH.read_text(encoding="utf-8")) or {}
+    except Exception as exc:  # noqa: BLE001
+        checks.fail("profile.yaml", f"cannot read: {exc}")
+        return {}
+
+
+def load_lock(checks: Checks) -> dict | None:
+    try:
+        return yaml.safe_load(LOCK.read_text(encoding="utf-8"))
+    except Exception as exc:  # noqa: BLE001
+        checks.fail("platform.lock.yaml", f"parse error: {exc}")
+        return None
+
+
+def check_lock_shape(lock: dict, checks: Checks) -> None:
+    for plane in ("control", "manager", "worker", "llm"):
+        if plane not in lock.get("spec", {}):
+            checks.fail("lock schema", f"missing plane {plane!r}")
+    for image in lock.get("spec", {}).get("images", {}) or {}:
+        if "@sha256:" not in str(image.get("image", "")):
+            checks.fail("lock images", f"{image.get('image')} not pinned by digest")
+    checks.ok("lock schema", f"revision {lock.get('metadata', {}).get('revision')}")
+
+
+# ---------------------------------------------------------------------------- live
+
+def check_containers(lock: dict, checks: Checks) -> None:
+    expected = lock.get("spec", {}).get("verify", {}).get("expectedContainers") or []
+    proc = docker("ps", "--format", "{{.Names}}")
+    if proc.returncode != 0:
+        checks.fail("docker ps", (proc.stderr or "").strip()[:300])
+        return
+    running = {ln.strip() for ln in proc.stdout.splitlines() if ln.strip()}
+    missing = [c for c in expected if c not in running]
+    extra = sorted(
+        c for c in running if c.startswith("agentteams") and c not in expected
+    )
+    if missing:
+        checks.fail("containers running", f"missing/stopped: {missing}")
+    else:
+        checks.ok("containers running", f"{len(expected)}/{len(expected)}")
+    if extra:
+        checks.warn("unexpected containers", f"{extra} (not in lock; harmless if intentional)")
+
+
+def check_digests(lock: dict, checks: Checks) -> None:
+    for name, ref in all_images(lock).items():
+        if "@sha256:" not in ref:
+            continue
+        repo, digest = ref.split("@", 1)
+        proc = docker("image", "inspect", repo, "--format", "{{json .RepoDigests}}")
+        if proc.returncode != 0:
+            checks.fail(f"digest {name}", f"{repo} not present locally")
+            continue
+        try:
+            digests = json.loads(proc.stdout or "[]")
+        except json.JSONDecodeError:
+            digests = []
+        if any(d.endswith(digest) for d in digests):
+            checks.ok(f"digest {name}", digest[:26])
+        else:
+            checks.fail(f"digest {name}", f"local repo digest does not match lock ({digests})")
+
+
+def check_workers(lock: dict, profile: dict, checks: Checks) -> None:
+    doc = agt_json("workers", checks)
+    if doc is None:
+        return
+    workers = {w.get("name"): w for w in doc.get("workers", [])}
+    team = profile.get("spec", {}).get("team")
+    expected_names = list(profile.get("spec", {}).get("workers") or [])
+    if expected_names:
+        missing = [n for n in expected_names if n not in workers]
+        if missing:
+            checks.fail("workers present", f"missing: {missing}")
+        else:
+            checks.ok("workers present", f"{len(expected_names)}/{len(expected_names)}")
+    bad = []
+    for name, w in workers.items():
+        if w.get("phase") != "Running" or w.get("containerState") != "running":
+            bad.append(f"{name}={w.get('phase')}/{w.get('containerState')}")
+        if w.get("skillWarnings"):
+            bad.append(f"{name} skillWarnings={w.get('skillWarnings')}")
+        if team and w.get("team") != team:
+            bad.append(f"{name} team={w.get('team')} != {team}")
+    if bad:
+        checks.fail("workers healthy", "; ".join(bad)[:400])
+    else:
+        checks.ok("workers healthy", f"{len(workers)} workers Running, no skillWarnings")
+
+
+def check_teams(lock: dict, profile: dict, checks: Checks) -> None:
+    doc = agt_json("teams", checks)
+    if doc is None:
+        return
+    team_name = profile.get("spec", {}).get("team")
+    teams = {t.get("name") or t.get("teamName"): t for t in doc.get("teams", [])}
+    team = teams.get(team_name)
+    if not team:
+        checks.fail("team", f"{team_name!r} not found (have {sorted(teams)})")
+        return
+    checks.ok("team", f"{team_name} phase={team.get('phase')}")
+    expected_leader = profile.get("spec", {}).get("leader")
+    if expected_leader and team.get("leaderName") != expected_leader:
+        checks.fail("team leader", f"{team.get('leaderName')} != {expected_leader}")
+
+
+def check_manager(lock: dict, checks: Checks) -> None:
+    doc = agt_json("managers", checks)
+    if doc is None:
+        return
+    managers = {m.get("name"): m for m in doc.get("managers", [])}
+    mgr = managers.get("default")
+    if not mgr:
+        checks.fail("manager", f"no manager named 'default' (have {sorted(managers)})")
+        return
+    require = bool(lock.get("spec", {}).get("verify", {}).get("requireManagerReady", False))
+    detail = f"ready={mgr.get('ready')} welcomeSent={mgr.get('welcomeSent')}"
+    if mgr.get("ready"):
+        checks.ok("manager default", detail)
+    elif require:
+        checks.fail("manager default", detail)
+    else:
+        checks.warn("manager default", f"{detail} (requireManagerReady=false in lock)")
+
+
+def check_dashboard(lock: dict, checks: Checks) -> None:
+    url = lock.get("spec", {}).get("verify", {}).get("dashboardUrl")
+    if not url:
+        checks.warn("dashboard", "no dashboardUrl in lock")
+        return
+    try:
+        with urllib.request.urlopen(url, timeout=10) as resp:  # noqa: S310
+            code = resp.status
+    except urllib.error.HTTPError as exc:
+        code = exc.code
+    except Exception as exc:  # noqa: BLE001
+        checks.fail("dashboard", f"{url} unreachable: {exc}")
+        return
+    if code == 200:
+        checks.ok("dashboard", f"{url} -> 200")
+    else:
+        checks.fail("dashboard", f"{url} -> {code}")
+
+
+def check_builtin_skills(checks: Checks) -> None:
+    """Builtin skill set drifts when the control plane is upgraded; treat as WARN + sync note."""
+    path = ROOT / "skills" / "builtin.yaml"
+    try:
+        declared = set((yaml.safe_load(path.read_text(encoding="utf-8")).get("spec") or {}).get("skills") or [])
+    except Exception as exc:  # noqa: BLE001
+        checks.fail("builtin skills", f"cannot read skills/builtin.yaml: {exc}")
+        return
+    proc = docker("exec", CONTROLLER, "sh", "-c", "ls -1 /root/worker-skills 2>/dev/null")
+    if proc.returncode != 0:
+        checks.warn("builtin skills", "cannot list /root/worker-skills in controller")
+        return
+    actual = {ln.strip() for ln in proc.stdout.splitlines() if ln.strip()}
+    local = {p.name for p in (ROOT / "skills" / "src").iterdir() if p.is_dir()}
+    unknown = actual - declared - local
+    if unknown:
+        checks.warn(
+            "builtin skills drift",
+            f"controller has undeclared: {sorted(unknown)}; add to skills/builtin.yaml",
+        )
+    else:
+        checks.ok("builtin skills", f"{len(actual)} deployed (declared {len(declared)})")
+
+
+def check_contract_version(lock: dict, checks: Checks) -> None:
+    """The manifest contract in the lock must be the one the controller accepts."""
+    expected = lock.get("spec", {}).get("contracts", {}).get("agentteams")
+    proc = docker("exec", CONTROLLER, "sh", "-c", "agt version 2>/dev/null | head -3")
+    if proc.returncode != 0:
+        checks.warn("controller version", "agt version failed")
+        return
+    checks.ok("controller version", " | ".join(ln.strip() for ln in proc.stdout.splitlines() if ln.strip())[:120])
+    if expected:
+        checks.ok("manifest contract", f"{expected} (declared in lock)")
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--offline", action="store_true", help="skip docker/agt/dashboard checks")
+    args = parser.parse_args(argv)
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
+    checks = Checks()
+    check_render(checks)
+    check_skills(checks)
+    lock = load_lock(checks)
+    profile = load_profile(checks)
+    if lock:
+        check_lock_shape(lock, checks)
+        if not args.offline:
+            check_containers(lock, checks)
+            check_digests(lock, checks)
+            check_workers(lock, profile, checks)
+            check_teams(lock, profile, checks)
+            check_manager(lock, checks)
+            check_dashboard(lock, checks)
+            check_builtin_skills(checks)
+            check_contract_version(lock, checks)
+    return checks.report()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

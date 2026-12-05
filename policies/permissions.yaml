@@ -1,0 +1,93 @@
+# 权限矩阵（机器可读）—— AgentPlatform 的单一权限事实源。
+#
+# 谁（principal）× 对什么（resource.action）→ allow / ask / deny。
+# `ask` 表示必须由人类在 Dashboard/Matrix 显式批准；`deny` 表示任何 Agent 都不得执行。
+# 变更本文件 = 变更平台权限；必须走 PR + 人类批准，并与 policies/approval-matrix.md 同步。
+
+apiVersion: agentplatform.io/v1
+kind: PermissionPolicy
+metadata:
+  name: default
+  revision: 2026.12.05.1
+  note: 默认拒绝（default-deny）；未列出的组合一律 deny。
+
+spec:
+  principals:
+    human:
+      kind: human
+      matrixUserId: "@rd-owner:matrix-local.agentteams.io:18080"
+      permissionLevel: 2
+      description: 唯一的最终审批者：合并、发布、数据变更、凭证与生产权限。
+    manager:
+      kind: agent
+      role: manager
+      description: 编排者，只派发与汇总，不生产代码。
+    team-leader:
+      kind: agent
+      role: team_leader
+      description: 拆节点、排依赖、验收汇总。
+    worker:
+      kind: agent
+      role: worker
+      description: 执行单一节点任务（分析/实现/验证/评审）。
+
+  resources:
+    repo.main:        { description: 业务仓 main 分支 }
+    repo.ai_branch:   { description: "业务仓 ai/** 分支" }
+    repo.task_evidence: { description: "任务产物目录（spec/acceptance/plan/progress/...）" }
+    pr:               { description: "Draft PR" }
+    release:          { description: "打 tag / 部署 / 发布" }
+    data:             { description: "业务数据（data/、*.db、行情/因子数据）" }
+    secrets:          { description: "模型 Key、GitHub token、生产凭证" }
+    platform.config:  { description: "本仓 profiles/ skills/ policies/ versions/" }
+
+  rules:
+    # ---- 人类：全权，但发布仍需本人确认（不是 Agent 可代劳）
+    - principal: human
+      allow: [repo.main, repo.ai_branch, repo.task_evidence, pr, release, data, secrets, platform.config]
+      effect: allow
+
+    # ---- Manager：只编排
+    - principal: manager
+      allow: [pr.read, repo.task_evidence]
+      effect: allow
+    - principal: manager
+      allow: [repo.main, repo.ai_branch, release, data, secrets, platform.config]
+      effect: deny
+
+    # ---- Team Leader：写任务产物 + 建分支，但不合并不发布
+    - principal: team-leader
+      allow: [repo.task_evidence, repo.ai_branch.write, pr.create_draft, pr.read]
+      effect: allow
+    - principal: team-leader
+      allow: [repo.main, release, data, secrets]
+      effect: deny
+
+    # ---- Worker：只在自己分支与任务目录里工作
+    - principal: worker
+      allow: [repo.task_evidence, repo.ai_branch.write]
+      effect: allow
+    - principal: worker
+      allow: [pr.merge, repo.main, release, data, secrets]
+      effect: deny
+
+  # 所有角色共用的绝对禁止项（覆盖上面的 allow）
+  hard_denies:
+    - id: no-main-push
+      description: 任何 Agent 不得直接 push main；main 只接受 PR + CI + 人类批准。
+      applies_to: [manager, team-leader, worker]
+    - id: no-auto-merge
+      description: 任何 Agent 不得合并 PR，包括用自己的 token 触发 auto-merge。
+      applies_to: [manager, team-leader, worker]
+    - id: no-release
+      description: 任何 Agent 不得打 tag、部署、改生产配置。
+      applies_to: [manager, team-leader, worker]
+    - id: no-data-writes
+      description: 不得写 data/、*.db、真实行情/因子数据；只在任务产物里引用。
+      applies_to: [manager, team-leader, worker]
+    - id: no-secrets
+      description: Worker/Leader 不持有真实模型 Key 与 GitHub PAT；只用网关消费者令牌。
+      applies_to: [manager, team-leader, worker]
+    - id: no-frozen-logic
+      description: 不得改信号结论、冻结逻辑、数据管道语义（见业务仓 AGENTS.md 冻结声明）。
+      applies_to: [manager, team-leader, worker]

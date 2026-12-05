@@ -1,0 +1,28 @@
+# 由 scripts/import_legacy_squad.py 从迁移源逐字拆分，勿手工重排顺序：
+#   source: chip-deep/docs/agent-squad/agentteams-dsh-chipdeep.yaml
+#   commit: 2892081
+# 平台侧修改只允许发生在 spec 层；identity/soul/agents 属应用语义，改动需走 PR 评审。
+---
+apiVersion: agentteams.io/v1beta1
+kind: Team
+metadata:
+  name: chipdeep-squad
+spec:
+  description: |
+    chip-deep 工程维护小队：只做重构、测试、文档、部署可靠性； 不做因子研究、不改信号结论、不碰生产数据。
+  heartbeatEvery: 30m
+  peerMentions: true
+  admin:
+    name: admin
+    matrixUserId: '@admin:matrix-local.agentteams.io:18080'
+  workerMembers:
+  - name: dev-lead
+    role: team_leader
+  - name: repo-analyst
+    role: worker
+  - name: python-dev
+    role: worker
+  - name: verifier
+    role: worker
+  - name: code-reviewer
+    role: worker

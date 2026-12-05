@@ -1,0 +1,56 @@
+# AgentPlatform
+
+AgentTeams + DSH 的控制面配置仓。**不存放业务代码**，只管理各业务应用的 Agent 研发小队配置。
+
+```text
+AgentPlatform（配置面，本仓）
+  → AgentTeams（控制面，上游，不 fork）
+  → DSH Worker（执行面，上游，锁镜像 digest）
+  → chip-deep / tradingagents（业务面，各自独立仓）
+```
+
+## 快速开始
+
+```powershell
+python scripts/render.py --check      # 只校验：YAML、引用、与 build/ 是否有漂移
+python scripts/render.py --app chip-deep   # 渲染出 build/chip-deep/agentteams.yaml
+python scripts/smoke.py               # 静态 + 平台活体冒烟
+python scripts/smoke.py --offline     # 只跑静态部分（无 Docker 时）
+python scripts/build_skills.py --check     # 技能包与 skills.lock.yaml 是否一致
+```
+
+应用资源清单（先 Worker → Team → Human）：
+
+```powershell
+docker cp build/chip-deep/agentteams.yaml agentteams-controller:/tmp/agentteams.yaml
+docker exec agentteams-controller sh -c "agt apply -f /tmp/agentteams.yaml"
+```
+
+> `agt apply` **没有** `--dry-run` / `--prune`，且顺序敏感：Worker → Team → Human。
+> 因此渲染产物固定按此顺序输出文档流。
+
+## 目录
+
+| 目录 | 内容 |
+|---|---|
+| `profiles/<app>/` | 应用级 Team / Worker / Skills 绑定 / 人 |
+| `skills/src/` | 技能源码（`SKILL.md`，唯一事实源） |
+| `skills/dist/` | 构建出的 ZIP（由 `scripts/build_skills.py` 生成，可提交） |
+| `prompts/` | Manager / Leader / Worker 公共提示词片段 |
+| `policies/` | 权限、分支保护、审批矩阵 |
+| `tasks/templates/` | 任务 spec / acceptance / plan / result 模板 |
+| `evals/` | 冒烟用例与场景回归清单 |
+| `scripts/` | render / smoke / build_skills / 迁移导入 |
+| `versions/` | 平台版本锁（镜像 digest） |
+| `runbooks/` | 安装、升级、故障处理 |
+| `docs/adr/` | 架构决策记录 |
+| `observability/` | 指标与日志口径 |
+
+## 硬约束
+
+见 `AGENTS.md`。要点：不 fork 上游、不提交密钥/数据、一应用一 Team/Consumer/MinIO 前缀/Space、
+Agent 只写 `ai/**`、不自动合并与发布、升级只改 `versions/platform.lock.yaml` 且一次一个平面。
+
+## 当前状态
+
+见 `HANDOFF.md`。

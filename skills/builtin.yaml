@@ -1,0 +1,31 @@
+# 上游内置技能清单 —— 来自控制面镜像，不由本仓维护。
+#
+# 为什么需要这个文件：Worker 的 spec.skills 同时引用"本仓技能"(skills/src/) 和
+# "AgentTeams 内置技能"(镜像自带，部署在 controller 的 /root/worker-skills)。
+# 内置清单随 AgentTeams 版本变化，所以必须显式登记：升级控制面后如果清单变了，
+# smoke.py 会报 drift，提示同步本文件与 versions/platform.lock.yaml。
+#
+# 观测方法：docker exec agentteams-controller sh -c "ls -1 /root/worker-skills"
+
+apiVersion: agentplatform.io/v1
+kind: BuiltinSkills
+metadata:
+  name: agentteams-builtin
+  source: higress-registry.cn-hangzhou.cr.aliyuncs.com/agentteams/agentteams-embedded:v1.2.9
+  observedAt: "2026-12-05"
+  observedFrom: agentteams-controller:/root/worker-skills
+spec:
+  skills:
+    - communication
+    - file-sharing
+    - file-sync
+    - find-skills
+    - mcporter
+    - organization
+    - project-management
+    - roomflow
+    - task-delegation
+    - task-diagnosis
+    - task-execution
+    - task-management
+    - team-coordination

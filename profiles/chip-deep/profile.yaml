@@ -1,0 +1,59 @@
+# 应用 Profile —— 一个应用 = 一个 Team / 一个 Gateway Consumer / 一个 MinIO 前缀 / 一个 Matrix Space。
+# 这里只写"这个应用是什么"，不写资源正文；资源正文在 workers/*.yaml、team.yaml、human.yaml。
+
+apiVersion: agentplatform.io/v1
+kind: Profile
+metadata:
+  name: chip-deep
+spec:
+  appId: chip-deep
+
+  # 与 versions/platform.lock.yaml 的 worker / llm 两段必须一致，render 会校验
+  team: chipdeep-squad
+  runtime: deepseek-harness
+  model: deepseek-flash
+
+  repo:
+    url: git@github.com:zhangguanglai/chip-deep.git
+    localPath: D:\MyWorkspace\chip-deep
+    defaultBranch: main
+    # Agent 只允许写 ai/**；main 必须 PR + CI + 人类批准
+    branchPattern: "ai/<task-id>-<slug>"
+
+  # 租户隔离：一个应用一份，禁止复用
+  tenancy:
+    matrixSpace: chipdeep-squad
+    gatewayConsumer: chipdeep-squad
+    minioPrefix: chipdeep-squad/
+
+  leader: dev-lead
+  human: rd-owner
+  workers:
+    - dev-lead
+    - repo-analyst
+    - python-dev
+    - verifier
+    - code-reviewer
+
+  # 应用级守卫：同时被 skills/src/chipdeep-guardrails 与 policies/ 引用
+  guardrails:
+    frozen: true
+    frozenSince: "2026-10-05"
+    allowedBranches: ["ai/**"]
+    forbiddenPaths:
+      - data/
+      - "*.db"
+      - .env
+      - .agent/tasks/../data/
+    humanOnlyGates:
+      - G6-merge
+      - G7-release
+    maxModulesPerTask: 3
+    maxDiffLinesPerTask: 400
+
+  # 平台侧不维护业务数据；业务仓与本仓只通过 Git + CI + PR 交互
+  provenance:
+    source: chip-deep/docs/agent-squad/agentteams-dsh-chipdeep.yaml
+    sourceCommit: "2892081"
+    importedAt: "2026-12-05"
+    importScript: scripts/import_legacy_squad.py

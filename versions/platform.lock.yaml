@@ -1,0 +1,80 @@
+# 平台版本锁 —— 升级只改这个文件，一次只升一个平面，保留 N-1 回滚。
+#
+# 约定：
+#   - images 一律写到 digest（`repo:tag@sha256:...`），tag 只作人类可读提示；
+#   - `verify` 段描述如何核对运行态与锁一致（scripts/smoke.py 会检查）；
+#   - 每次升级：填 `rollback.previous` = 升级前的本文件快照版本，再改目标平面。
+
+apiVersion: agentplatform.io/v1
+kind: PlatformLock
+metadata:
+  name: platform
+  revision: 2026.12.05.1
+  updatedAt: "2026-12-05"
+  updatedBy: lead
+spec:
+  # 四层契约：业务仓与 AgentTeams 资源的 apiVersion 定义
+  contracts:
+    agentteams: agentteams.io/v1beta1
+    platform: agentplatform.io/v1
+
+  # 控制面：AgentTeams core / controller / dashboard
+  control:
+    product: agentteams
+    version: v1.2.9
+    dashboardVersion: v1.4.4
+    dashboardMode: classic          # AGENTTEAMS_UNIFIED_ENTRY=0
+    images:
+      controller: higress-registry.cn-hangzhou.cr.aliyuncs.com/agentteams/agentteams-embedded:v1.2.9@sha256:d21b3cb205bc1ba363ed2f043bb5f21b9bcb947a63e88a5ac115196c2be93d3e
+      dashboard: higress-registry.cn-hangzhou.cr.aliyuncs.com/agentteams/agentteams-dashboard:v1.4.4@sha256:3a19a2503b0e3367fd13ad9a5002f0f8423d44d5fa5919ff8825a5b96def8f2a
+
+  # Manager 平面：编排者，不写代码
+  manager:
+    product: agentteams-manager
+    runtime: qwenpaw
+    version: latest
+    # 风险：上游只发 :latest，无版本号标签。这里锁住"当前运行镜像"的 digest，
+    # 升级前必须重新 `docker inspect` 取证，禁止靠 `:latest` 静默漂移。
+    pinStrategy: digest-of-running-image
+    tagPinned: false
+    images:
+      manager: higress-registry.cn-hangzhou.cr.aliyuncs.com/agentteams/agentteams-manager-qwenpaw:latest@sha256:6fdba9cc630d0d30b6a7a77a02b85e16c31847fbced698520f12b468aebaa618
+
+  # 执行面：DSH Worker
+  worker:
+    product: dsh
+    runtime: deepseek-harness
+    dshPackage: "@deepseek-ai/dsh@0.1.1-rc.2"
+    images:
+      worker: higress-registry.cn-hangzhou.cr.aliyuncs.com/agentteams/agentteams-harness-deepseek:v1.2.9@sha256:1c33512204a6cb6e841a91c4ca1a4b2c60279625d70672f029ed83b0d39f99e9
+    env:
+      AGENTTEAMS_MODEL_MAX_TOKENS: "16384"
+      AGENTTEAMS_DSH_TASK_TIMEOUT_SECONDS: "3600"
+      DSH_PERMISSION_MODE: workspace-write
+
+  # 模型：所有 Worker 共用网关模型 ID（API 实际 ID，不是营销名）
+  llm:
+    provider: higress-ai-gateway
+    modelId: deepseek-flash
+    apiStyle: openai-chat-completions
+    secretSource: higress-consumer-token   # Worker 不持有真实 Key
+
+  # 运行态核对口径（scripts/smoke.py 使用）
+  verify:
+    expectedContainers:
+      - agentteams-controller
+      - agentteams-manager
+      - agentteams-dashboard
+      - agentteams-worker-dev-lead
+      - agentteams-worker-repo-analyst
+      - agentteams-worker-python-dev
+      - agentteams-worker-verifier
+      - agentteams-worker-code-reviewer
+    dashboardUrl: http://127.0.0.1:13000/
+    controllerApi: http://127.0.0.1:8090
+    requireManagerReady: false        # 已知问题：ready=false 不影响 Worker 执行
+
+  # N-1 回滚位：升级前把旧锁快照放 releases/ 并在此登记
+  rollback:
+    previous: null
+    snapshotsDir: releases/

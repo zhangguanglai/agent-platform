@@ -1,0 +1,19 @@
+# 由 scripts/import_legacy_squad.py 从迁移源逐字拆分，勿手工重排顺序：
+#   source: chip-deep/docs/agent-squad/agentteams-dsh-chipdeep.yaml
+#   commit: 2892081
+# 平台侧修改只允许发生在 spec 层；identity/soul/agents 属应用语义，改动需走 PR 评审。
+---
+apiVersion: agentteams.io/v1beta1
+kind: Human
+metadata:
+  name: rd-owner
+spec:
+  displayName: 研发负责人
+  email: rd-owner@example.com
+  permissionLevel: 2
+  accessibleTeams:
+  - chipdeep-squad
+  capabilities:
+  - approval_policy
+  - file_sync
+  note: 保留合并、发布、数据变更、策略结论与凭证管理权限。
