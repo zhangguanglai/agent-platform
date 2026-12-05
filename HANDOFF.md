@@ -386,13 +386,42 @@ python scripts/smoke.py
     - `dev-lead` 在 `runtime.ready` 之后**零事件**（没有一次模型调用），说明消息从未投递；
     - Manager 侧 : `message.received` 11:00:18Z → `mcp__teamharness__task` `tool.end status=completed`
       11:00:38Z → 回执 11:00:42Z，即 Manager 认为自己建任务成功了；
-    - 结论：**handoff 依赖 room，而 room 没建出来时没有任何重试或告警**，任务静默变死单。
+    - 当时的结论：**handoff 依赖 room，而 room 没建出来时没有任何重试或告警**，任务静默变死单。
       这是比第 12 条更早的断点：Leader 根本没被唤醒，不涉及推理与会话恢复；
     - 证据 `evals/results/S-001-20261205T110700Z.json`（`verdict: handoff_not_delivered`）；
-    - 待确认：room 何时由谁创建（Manager 的工具调用参数差异，还是 controller 侧 fanout 失败），
-      目前 controller 日志在该时段没有任何 room 相关输出。
+    - ⚠ **本条结论已被第 14 条修正**：`roomId=null` 不是原因，而是结果 —— 所有主任务创建时
+      `roomId` 都是 `null`，room 是 Leader 真正接手后才写回的。消息其实已经投递到 Leader 房间，
+      没被处理；最终结论以第 14 条为准。
 
-以上第 7–12 条的处置原则见 `docs/adr/0002-upstream-defect-handling.md`：默认停在 L1（配置绕行），
+14. **逐层剥开：handoff 消息确实到了 Leader 房间，是 Leader 的 runtime 不消费它**（2026-12-05 19:30）
+    - 查证手段：`dev-lead` 容器里有 `AGENTTEAMS_WORKER_MATRIX_TOKEN` 与 `AGENTTEAMS_WORKER_ROOM_ID`，
+      用 `/_matrix/client/v3/rooms/<room>/messages?dir=b` 直接读房间历史（脚本 `.tmp/room_dump.py`，
+      只在内存用 token，不入库）；
+    - Leader 房间 `!9gA0L4XM8qxXqDCOpS:...` 里，Manager 在 08:34、10:22、10:31、11:00:38、11:25:28
+      各发过一条 `@dev-lead … 请接收这项需求，创建主任务并安排执行。` —— **消息到了**；
+    - 但 `dev-lead` 在 11:00:06 之后、11:26:27 之前**零事件**：没有 `message.received`，没有推理；
+    - 11:24:13 手动 `sleep`→`wake` 重启后（boot `98ae82e5`），11:25:28 的新任务仍未触发；
+      11:26:27 它确实跑了一轮推理，但房间是 `!nj58Ls4rR7YIZ7fPEf`、内容是「整理关注信息、提交本期提醒」，
+      即**平台自己的 assistant/roomflow 定时摘要**，与本任务无关；那轮 11:27:00 干净结束，
+      两个主任务仍是 `planned`、0 节点；
+    - 复现：19:25:32 新建 `task-5d69692cc68ff3edd9445e25fdd7057a`，180 秒内状态一直是 `planned`；
+    - `mcp__teamharness__task` 的创建参数与更早成功的 `task-64ec0d88...` **完全一致**
+      （都是 `action=create` + `leader=dev-lead`，返回的 receipt 文案也一模一样），所以不是参数差异；
+    - controller 容器**没有应用日志**：`docker logs agentteams-controller` 只有 supervisord 启动行，
+      `/var/log/agentteams-controller` 与 `/var/log/supervisor` 都是空的 —— 负责投递的这一层完全不可观测；
+    - 现状结论：`handoff=queued` 是一个**只能由 Leader runtime 消费、但不会主动拉取**的通知。
+      Leader 只在「自己已经醒着处理某个房间/刚恢复」时才顺带处理；空闲但 Ready 的 Leader 永远等不到。
+      这解释了为什么 `wake` 有时“看起来能救”（重启叠加了 recovery）有时完全无效。
+    - L0 抓手：`scripts/closure_watch.py` 新增 `undelivered` 分类（`roomId` 为空 + handoff `queued`
+      + 超过 `--min-age`），并把 Manager 在该任务首次出现前后 5 分钟的日志一并打印；
+      首次运行只建立基线（`agt task get` 不返回时间戳），第二次运行才判定。
+      实测输出：`undelivered | main=planned, roomId=null, handoff=queued for 21m (recipient dev-lead)`
+      + `11:00:18Z message.received / 11:00:38Z tool.begin mcp__teamharness__task / 11:00:42Z message.sent`。
+    - 仍未定位：为什么 Leader 的 Matrix 同步循环不把这条消息交给推理。要么是 sync 过滤（非 @mention/非
+      task 事件被丢弃），要么是 runtime 的 room 白名单只含它“当前在工作”的房间。
+      要回答这个，需要 DSH adapter 的 Matrix 同步日志 —— 目前 worker 日志只记事件、不记被丢弃的消息。
+
+以上第 7–14 条的处置原则见 `docs/adr/0002-upstream-defect-handling.md`：默认停在 L1（配置绕行），
 L2（补丁）只给 `prepare-skills` 竞态留了口子。对应的上游 issue 草稿已写好、**尚未提交**，在
 `docs/upstream-issues/`（清单见该目录 README）；提交后要把 issue 链接补回本表第 7–10 条。
 
