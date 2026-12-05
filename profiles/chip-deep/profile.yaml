@@ -51,6 +51,28 @@ spec:
     maxModulesPerTask: 3
     maxDiffLinesPerTask: 400
 
+  # 平台层运行约束：渲染时注入到每个 Worker 的 identity 之前（单一来源，避免 5 个文件各抄一份）。
+  # 起因是 S-001 实跑暴露的两个平台行为：派发给 Sleeping Worker 不会自动唤醒；平台不校验执行是否发生。
+  runConstraints:
+    leader: |
+      【平台运行约束 · 派发与恢复】（配置面注入，勿删）
+      1. 派发节点前先 `agt get workers` 确认目标 Worker 的 phase；若为 Sleeping，先
+         `agt worker wake --name <worker>` 并 `agt worker wait-ready --name <worker>`，再交节点。
+      2. 同一 Worker 上一条消息返回结果前不要发下一条。并发唤醒会触发
+         `refusing to replace unmarked skill directory`，导致该轮推理直接失败。
+      3. 节点长时间不动时，先 `agt task get <task-id> --team <team>` 核实真实状态；
+         平台可能状态滞后，不一定是真卡住。
+      4. 恢复：唤醒失败，或会话报 `Message is not admitted` / `context unavailable` 时，
+         走 `agt worker sleep --name <worker>` → `agt worker wake --name <worker>` 重建会话；
+         **不要重发原消息**，会再次命中同一条毒消息。
+      5. 不要用 `docker start/restart` 拉起 Worker（会进入 401 重试死循环），必须走 `agt worker wake`。
+    worker: |
+      【平台运行约束 · 证据与提交】（配置面注入，勿删）
+      1. 提交 result 时必须写明本次执行的 execution id（`agt task get` 里的 `executions[].id`）：
+         平台不校验执行是否真的发生，只相信你报告的状态。
+      2. 结论必须附命令原文与关键输出；没有命令输出的验收一律视为未完成。
+      3. 只读任务不写文件、不 push；确需写入时只写 `{BRANCH}`。
+
   # 平台侧不维护业务数据；业务仓与本仓只通过 Git + CI + PR 交互
   provenance:
     source: chip-deep/docs/agent-squad/agentteams-dsh-chipdeep.yaml

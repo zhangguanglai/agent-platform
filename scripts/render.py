@@ -28,6 +28,22 @@ from pathlib import Path
 
 import yaml
 
+
+class LiteralStr(str):
+    """A string that always renders as a YAML ``|`` block.
+
+    PyYAML falls back to a quoted one-line scalar as soon as a multi-line string has a
+    continuation line that starts with whitespace (we hit this when injecting
+    ``spec.runConstraints`` into ``identity``).  Quoted is valid YAML but unreadable in
+    review, so the injected text keeps block style explicitly.
+    """
+
+
+yaml.SafeDumper.add_representer(
+    LiteralStr,
+    lambda dumper, data: dumper.represent_scalar("tag:yaml.org,2002:str", data, style="|"),
+)
+
 ROOT = Path(__file__).resolve().parents[1]
 LOCK_PATH = ROOT / "versions" / "platform.lock.yaml"
 PROFILES_DIR = ROOT / "profiles"
@@ -195,6 +211,24 @@ def validate_profile(path: Path, lock: dict, builtin: set[str], report: Report) 
     if "ai/" not in pattern:
         report.error(f"{where}/profile.yaml", "spec.repo.branchPattern must constrain writes to ai/**")
 
+    # ---- optional platform run constraints ------------------------------
+    # Injected into every Worker's identity at render time, so the dispatch/recovery rules
+    # have one source instead of five near-identical copies. Unknown keys are errors: a typo
+    # would silently render an unconstrained Worker.
+    constraints = spec.get("runConstraints")
+    if constraints is None:
+        constraints = {}
+    elif not isinstance(constraints, dict):
+        report.error(f"{where}/profile.yaml", "spec.runConstraints must be a mapping")
+        constraints = {}
+    else:
+        unknown = sorted(set(constraints) - {"leader", "worker"})
+        if unknown:
+            report.error(f"{where}/profile.yaml", f"spec.runConstraints has unknown keys: {unknown}")
+        for key in ("leader", "worker"):
+            if key in constraints and not str(constraints.get(key) or "").strip():
+                report.error(f"{where}/profile.yaml", f"spec.runConstraints.{key} is empty")
+
     # ---- workers -------------------------------------------------------
     declared = list(spec.get("workers") or [])
     worker_files = sorted(p for p in (path / "workers").glob("*.yaml"))
@@ -236,6 +270,10 @@ def validate_profile(path: Path, lock: dict, builtin: set[str], report: Report) 
             # instructions, so fail closed: a silently blank Worker is worse than a red gate.
             if not str(wspec.get(key) or "").strip():
                 report.error(f"{where}/workers/{wf.name}", f"spec.{key} is empty")
+        role = "leader" if name == spec.get("leader") else "worker"
+        prefix = str(constraints.get(role) or "").strip()
+        if prefix:
+            wspec["identity"] = LiteralStr(prefix + "\n\n" + str(wspec.get("identity") or ""))
         by_name[name] = doc
         worker_docs.append((wf, doc))
 
