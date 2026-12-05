@@ -1,0 +1,129 @@
+# 本机追踪栈（Langfuse v3）
+
+平台自带的 Tracing 页面只负责**展示和配置**，不提供存储：Controller 保存可观测配置，
+Worker 通过 OTLP 把 span 发出去，Dashboard 查 Langfuse。三者缺一，页面就是空的。
+
+这个目录补齐本机缺的存储层。**Worker 直接 OTLP 打 Langfuse，不经过 Collector** —— 少一个故障点，
+Langfuse 自带 `/api/public/otel` 入口（Basic 认证），实测可用。
+
+## 组成
+
+| 服务 | 作用 | 地址 |
+|:--|:--|:--|
+| `langfuse-web` | Langfuse UI + 查询 API + OTLP 入口 | 容器内 `http://agentteams-langfuse-web:3000`；浏览器 `http://127.0.0.1:3030` |
+| `langfuse-worker` | 异步写入 ClickHouse / S3 | 仅容器网络 |
+| `postgres` / `clickhouse` / `redis` / `minio` | 元数据、trace、队列、blob 存储 | 仅容器网络（minio 控制台 `127.0.0.1:9101`） |
+
+全部服务接在平台网络 `agentteams-net` 上，Worker 用服务名即可访问。
+
+## 启动
+
+```powershell
+cd observability/tracing
+docker compose --env-file .env up -d
+docker compose --env-file .env ps          # 等全部 healthy / web 起来
+curl.exe -s -o NUL -w "%{http_code}`n" http://127.0.0.1:3030/api/public/health   # 期望 200
+```
+
+首次启动自动完成：建库（425 个 Prisma migration）、ClickHouse 迁移、建 `langfuse` bucket、
+按 `.env` 的 `LANGFUSE_INIT_*` 建组织 `AgentPlatform` / 项目 `chip-deep` / API Key。
+**`LANGFUSE_INIT_ORG_ID` 必须存在**，缺了其余 `LANGFUSE_INIT_*` 会被忽略（日志有明确 warning）。
+
+浏览器打开 `http://127.0.0.1:3030`，用 `.env` 的 `LANGFUSE_ADMIN_EMAIL` / `LANGFUSE_ADMIN_PASSWORD` 登录。
+
+## 配置到平台（两条路，实测都可用）
+
+### 路 A：Dashboard 页面
+
+`http://127.0.0.1:13000/#console/governance/tracing` → 「可观测配置」，需要**管理员登录**（level 3）。
+
+| 字段 | 值 |
+|:--|:--|
+| 启用 Worker Tracing | 开 |
+| 查询后端 | Langfuse |
+| Langfuse 服务端地址 | `http://agentteams-langfuse-web:3000` |
+| 浏览器访问地址 | `http://127.0.0.1:3030` |
+| Public Key / Secret Key | `.env` 的 `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY` |
+| Project ID | `chipdeep`（`GET /api/public/projects` 可查） |
+| Collector OTLP/HTTP 地址 | `http://agentteams-langfuse-web:3000/api/public/otel`（直连，不起 Collector） |
+| Collector Headers | `Authorization=Basic <base64(pk:sk)>`，即 `.env` 的 `LANGFUSE_AUTH` |
+
+保存后点「应用到所选 Worker」——会**重建**运行中的 Worker 容器（中断当前任务），休眠中的下次启动生效。
+
+### 路 B：Controller API（Dashboard 登录坏掉时的直连法）
+
+Controller 的 API 在容器内 `127.0.0.1:8090`，用 `/var/run/agentteams/cli-token` 的 JWT 认证。
+仓库自带 `scripts/obs_config.py`，拷进容器执行即可（不会打印密钥）：
+
+```powershell
+docker cp scripts/obs_config.py agentteams-controller:/tmp/obs_config.py
+
+# 1) 看当前配置
+docker exec agentteams-controller python3 /tmp/obs_config.py get
+
+# 2) 写入配置（payload 见下，含密钥，放在容器 /tmp 里，不要提交）
+docker cp .tmp/obs_payload.json agentteams-controller:/tmp/obs_payload.json
+docker exec agentteams-controller python3 /tmp/obs_config.py put /tmp/obs_payload.json
+
+# 3) 下发到 Worker（自动带 revision，否则 409）
+docker exec agentteams-controller python3 /tmp/obs_config.py apply
+
+# 4) 重建容器让环境变量生效
+foreach ($w in 'dev-lead','repo-analyst','python-dev','verifier','code-reviewer') {
+  docker exec -i agentteams-controller agt worker sleep --name $w
+  docker exec -i agentteams-controller agt worker wake  --name $w
+}
+```
+
+`obs_payload.json` 的字段与路 A 表单一一对应：
+
+```json
+{
+  "backend": "langfuse", "enabled": true, "captureContent": true, "mode": "collector",
+  "langfuseUrl": "http://agentteams-langfuse-web:3000",
+  "publicUrl": "http://127.0.0.1:3030",
+  "projectId": "chipdeep",
+  "publicKey": "<.env LANGFUSE_PUBLIC_KEY>",
+  "secretKey": "<.env LANGFUSE_SECRET_KEY>",
+  "collectorEndpoint": "http://agentteams-langfuse-web:3000/api/public/otel",
+  "collectorHeaders": "<.env LANGFUSE_AUTH>",
+  "agentloop": {"region": "", "workspace": "", "project": "", "logstore": ""}
+}
+```
+
+## 验证
+
+```powershell
+# Worker 拿到 OTel 变量（9 个，含 endpoint/headers/revision）
+docker exec agentteams-worker-python-dev env | Select-String 'OTEL'
+
+# 平台能从 Langfuse 读到 trace（Controller 视角）
+docker exec agentteams-controller python3 /tmp/obs_config.py traces --limit 5
+
+# 或用 CLI
+docker exec -i agentteams-controller agt tracing list --team chipdeep-squad --limit 5
+```
+
+一次真实 Worker turn 在 Langfuse 里的样子：`name="<worker> / turn"`，
+`metadata.agentteams.telemetry.coverage="turn,model,tool"`，带 `room:` / `team:` tags、
+`agentteams.event.id` 能对上 Matrix 事件 id。
+
+## 排障
+
+| 症状 | 原因 | 处理 |
+|:--|:--|:--|
+| `/api/public/projects` 返回 `Invalid credentials` | 库里的 `fast_hashed_secret_key` 与 `.env` 的 secret 不一致 | 用 `sha256(secret)` 更新该行（见 `observability/README.md` §7） |
+| web 起来但 `LANGFUSE_INIT_*` 被忽略 | 缺 `LANGFUSE_INIT_ORG_ID` | 补上并重建容器；空库才会 seed |
+| `POST /api/v1/observability/apply` 409 | 缺 `revision` | 先 GET `/config` 取 `revision` |
+| Worker 无 `OTEL_*` | 配置只对重建后的容器生效 | `sleep`/`wake` 或重新 apply |
+| trace 有了但 Dashboard 页 401 | 需要管理员会话 | 用管理员登录 Dashboard 再看页面 |
+
+## 停止与清理
+
+```powershell
+docker compose --env-file .env down        # 停容器，保留数据卷
+docker compose --env-file .env down -v     # 连数据一起删
+```
+
+`.env` 已被 `.gitignore` 忽略；**不要**把任何 Key 写进 compose 或文档。
+`otel-config.yaml` 保留作「以后想加 Collector」的现成配置，当前 compose 不包含该服务。

@@ -1,0 +1,43 @@
+# Worker → Collector → Langfuse
+#
+# Worker 侧只认识 OTLP/HTTP 入口（4318），出口指向 Langfuse 的 OTLP 接入点。
+# Authorization 头从环境变量注入（LANGFUSE_AUTH = "Basic base64(publicKey:secretKey)"），
+# 避免把密钥写进这个文件。
+#
+# 校验：
+#   docker compose logs otel-collector | grep -i "traces\|error"
+#   docker compose exec otel-collector wget -qO- http://127.0.0.1:13133/  （如启用 healthcheck）
+
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4318
+      grpc:
+        endpoint: 0.0.0.0:4317
+
+processors:
+  batch:
+    timeout: 2s
+    send_batch_size: 512
+
+exporters:
+  otlphttp/langfuse:
+    endpoint: http://langfuse-web:3000/api/public/otel
+    headers:
+      Authorization: "${env:LANGFUSE_AUTH}"
+    timeout: 20s
+  debug:
+    verbosity: basic
+
+extensions:
+  health_check:
+    endpoint: 0.0.0.0:13133
+
+service:
+  extensions: [health_check]
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [otlphttp/langfuse, debug]
