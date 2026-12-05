@@ -47,11 +47,27 @@ def parse_frontmatter(text: str) -> dict:
     return data if isinstance(data, dict) else {}
 
 
+def normalized_bytes(path: Path) -> bytes:
+    """File bytes with CRLF folded to LF, so hashes and packages are platform-independent.
+
+    Why: `core.autocrlf=true` (the Windows default here) checks text files out with CRLF while
+    the repository stores LF. Hashing raw working-tree bytes made the lock file match on the
+    machine that generated it and fail on every Linux CI checkout. The fix is to normalize
+    before hashing and before packaging, not to set a git config on each machine.
+    """
+    data = path.read_bytes()
+    if b"\r\n" not in data:
+        return data
+    try:
+        data.decode("utf-8")
+    except UnicodeDecodeError:
+        return data
+    return data.replace(b"\r\n", b"\n")
+
+
 def sha256_path(path: Path) -> str:
     digest = hashlib.sha256()
-    with path.open("rb") as fh:
-        for chunk in iter(lambda: fh.read(65536), b""):
-            digest.update(chunk)
+    digest.update(normalized_bytes(path))
     return digest.hexdigest()
 
 
@@ -87,7 +103,11 @@ def zip_skill(skill_dir: Path) -> Path:
     with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as zf:
         for path in sorted(skill_dir.rglob("*")):
             if path.is_file():
-                zf.write(path, f"{skill_dir.name}/{path.relative_to(skill_dir).as_posix()}")
+                entry = f"{skill_dir.name}/{path.relative_to(skill_dir).as_posix()}"
+                # writestr with a fixed ZipInfo (1980-01-01) keeps the package byte-identical
+                # across machines and checkouts; zf.write() would embed each file's mtime.
+                zf.writestr(zipfile.ZipInfo(entry, date_time=(1980, 1, 1, 0, 0, 0)),
+                            normalized_bytes(path), zipfile.ZIP_DEFLATED)
     if target.stat().st_size > MAX_BYTES:
         raise SystemExit(f"{target.name}: package exceeds {MAX_BYTES} bytes")
     return target

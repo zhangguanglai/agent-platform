@@ -39,7 +39,9 @@ jobs:
 
       - name: No secrets committed
         run: |
-          if git grep -nIE '(sk-[A-Za-z0-9]{20,}|ghp_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|BEGIN (RSA|OPENSSH) PRIVATE KEY)' -- . ':!*.md'; then
+          # 词边界是必须的：任务 ID 形如 task-64ec0d88... 会把 "task-" 里的 "sk-"
+          # 喂给宽松的 {20,} 模式，产生假阳性（已真实发生过一次）。
+          if git grep -nIE '((^|[^A-Za-z0-9])sk-[A-Za-z0-9]{20,}|ghp_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|BEGIN (RSA|OPENSSH) PRIVATE KEY)' -- . ':!*.md'; then
             echo "::error::possible secret committed"
             exit 1
           fi

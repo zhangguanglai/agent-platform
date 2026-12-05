@@ -6,26 +6,26 @@ metadata:
 spec:
   skills:
     chipdeep-guardrails:
-      sha256: 84dcd601675904e5e230a7453cec4200bc3fb05826ee9a516946b78655972413
+      sha256: 98f12ef9c50d1f129a036ebf1685fd71158b5544244aa32760cc66f14ec871a9
       files:
       - SKILL.md
     chipdeep-independent-verification:
-      sha256: 1a54b751741701ef5418258d35bdb87b286e7ce8b64b8d90d6bafcbf85a0b5b9
+      sha256: ed6464753694a0d79bc8a820f4322ee8581e0853ff33b0bb800b7611643b0341
       files:
       - SKILL.md
     chipdeep-pr-review:
-      sha256: 1b97a2047aa3420a3fda29673c0756612ae5844e2bf5f69450ab73ccd58c0a8b
+      sha256: eecbed08f01b7e99bb32783adc770fe8caa781aa5019e5a3e55feac11fe300f3
       files:
       - SKILL.md
     chipdeep-python-refactor:
-      sha256: 6a31b4161872727c012f76ba4305d26570993bad9fafe0f6ffcfbab8b62f0207
+      sha256: 35bee069ad22baa1a52fed0a43fcbaa4725004bf0adbca4f0b502fc874aa39f2
       files:
       - SKILL.md
     chipdeep-repo-recon:
-      sha256: ceb3bda6d4ed0639026eebff699b248b2669430753a4f42a298a6b7cd63823f4
+      sha256: e827d8ac56c43a46cbbd2d705ff664c3b705b5ae471522cde322b5cf9581478d
       files:
       - SKILL.md
     chipdeep-test-map:
-      sha256: 89dac918e4fd0286ec9b0b6f33fb8a9b053380396e06bc01a847f88bf2e6186c
+      sha256: a7205e540763ad169d53ea6e67aab1487914324f7f26dc703a221ad04989473b
       files:
       - SKILL.md

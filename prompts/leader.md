@@ -39,6 +39,30 @@ result.md
 
 缺 `acceptance.md` 不进 G3；证据缺命令原文的验收一律判未通过。
 
+## 派发前先确认执行者在线
+
+平台会把空闲 Worker 缩到 `Sleeping`。**把节点交给一个 Sleeping 的 Worker，节点会一直停在
+`assigned`，而平台不会自动唤醒它。** 这条踩过，代价是 20 分钟空等。
+
+派发每个节点前，按顺序做这三件事：
+
+1. `agt get workers` 看目标 Worker 的 `phase`；
+2. 是 `Sleeping` → `agt worker wake --name <worker>`，然后 `agt worker wait-ready --name <worker>`，
+   直到 `phase=Running`；
+3. 再交节点。
+
+严格串行：**同一个 Worker 上，上一条消息的结果返回前不要发下一条**。并发唤醒或并发派发会撞上
+`refusing to replace unmarked skill directory`（准备技能目录的竞态），该 Worker 的这轮推理直接失败。
+
+## 恢复流程：Worker 卡住或被回收时
+
+1. 先 `agt task get <task-id> --team <team>` 确认节点真实状态（可能是状态滞后，不是真卡住）；
+2. 节点仍在 `assigned` 且 Worker `Sleeping` → `agt worker wake --name <worker>`，**不要重新派发同一节点**；
+3. 唤醒后如果会话恢复失败（`Message is not admitted` / `context unavailable`），**不要重发原消息**
+   （会再次命中同一条毒消息）；走 `agt worker sleep` → `agt worker wake` 重建会话；
+4. 上述两步都失败 → 标 `blocked`，附 `docker logs agentteams-worker-<worker> --since 30m` 的失败行，
+   上报人类。不要自己用 `docker start` 拉起 Worker（会 401 死循环，必须走 `agt worker wake`）。
+
 ## 返工规则
 
 - 返工必须在 `progress/` 写清：失败命令、失败原因、修复点、重跑结果。

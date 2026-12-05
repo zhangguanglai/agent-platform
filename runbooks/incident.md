@@ -35,6 +35,13 @@ docker exec agentteams-controller sh -c "agt get workers -o json" | Out-File -En
 | PR 建了但推不上去 | bot 无 `ai/**` 写权限 | 查分支保护与 App 权限 |
 | 测试 `skip` 变多 | 无 `data/*.db` 或 token | 属预期；核对是否把"预期 skip"当成了通过 |
 | smoke 报 digest mismatch | 镜像被静默更新（`:latest`） | 记录实际 digest，决定"回滚"还是"接受并改 lock" |
+| 任务停在 `assigned`，worker 容器 `Exited` | 派发不会唤醒 Sleeping worker（上游行为） | `agt worker wake --name <worker>`；派发前先 `--prewake` |
+| Worker 一启动就 `refusing to replace unmarked skill directory` | 同一秒两次推理，skill 目录被并发删除重建 | `sleep`→`wake` 重试一次；禁止 wake 后立刻重发消息，串行化 |
+| Leader 报 `Message is not admitted for normal inference or tools` | DSH 会话恢复时工具集不一致 | 不要重发原消息；`agt worker sleep` → `wake`，让它重读任务 |
+| 节点已执行完但状态不动、下游不触发 | 任务状态回写丢失（上游） | 记录 exec id 与日志时间，人工推进节点；按 ADR-0002 走上游 |
+
+> 上表后四行是 2026-12-05 S-001 实跑新增。处置原则见 `docs/adr/0002-upstream-defect-handling.md`
+> （L0 观测 → L1 配置绕行 → L2 补丁 → L3 上游；默认停在 L1）。
 
 ## 3. 停 Agent（P0 专用）
 

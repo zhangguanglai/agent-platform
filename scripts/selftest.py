@@ -111,6 +111,43 @@ CASES = [
 ]
 
 
+def check_secret_pattern() -> list[str]:
+    """The CI secret regex must catch real keys but not Task IDs.
+
+    `task-64ec0d88...` contains the substring `sk-`. The first version of the CI
+    regex (`sk-[A-Za-z0-9]{20,}`) therefore flagged every committed evidence file
+    and broke the build. A boundary is part of the contract, so assert both sides.
+    """
+    import re
+
+    workflow = (ROOT / ".github" / "workflows" / "validate.yml").read_text(encoding="utf-8")
+    match = re.search(r"git grep -nIE '([^']+)'", workflow)
+    if not match:
+        return ["cannot find the secret-scan pattern in .github/workflows/validate.yml"]
+    pattern = re.compile(match.group(1))
+
+    errors: list[str] = []
+    # 假密钥必须拼接构造：写成字面量会被 CI 的 secret scan 自己抓到（已发生过一次）。
+    must_match = [
+        "key=" + "sk-" + "a" * 32,
+        "token " + "ghp_" + "b" * 32,
+        "AKIA" + "IOSFODNN7EXAMPLE",
+        "-----BEGIN RSA " + "PRIVATE KEY-----",
+    ]
+    must_not_match = [
+        "task-64ec0d8857e2943f3aba30e02af624b1",
+        "task-5da75cb0e8856c8565a635d5891bcee3",
+        "assigned-to repo-analyst",
+    ]
+    for sample in must_match:
+        if not pattern.search(sample):
+            errors.append(f"secret scan misses a real secret: {sample[:12]}...")
+    for sample in must_not_match:
+        if pattern.search(sample):
+            errors.append(f"secret scan false-positive on: {sample}")
+    return errors
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("-k", "--filter", default="", help="only run cases whose name contains this")
@@ -139,7 +176,19 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         print("  [PASS] baseline: gates pass on the unmodified tree")
 
-        # 2. each mutation must be caught by the right gate with the right reason
+        # 2. non-mutating contract checks (CI regex behaviour)
+        property_checks = 0
+        if "secret" in args.filter or not args.filter:
+            errors = check_secret_pattern()
+            if errors:
+                for error in errors:
+                    print(f"[FAIL] {error}")
+                failures += len(errors)
+            else:
+                print("  [PASS] secret scan: catches keys, ignores task IDs")
+                property_checks = 1
+
+        # 3. each mutation must be caught by the right gate with the right reason
         for index, (script, name, mutate, expect) in enumerate(cases):
             root = make_root(base / f"case{index}")
             mutate(root)
@@ -159,7 +208,7 @@ def main(argv: list[str] | None = None) -> int:
     if failures:
         print(f"RESULT FAIL: {failures} gate(s) did not catch a defect")
         return 1
-    print(f"RESULT OK: {len(cases) + 1} gate behaviour checks passed")
+    print(f"RESULT OK: {len(cases) + 1 + property_checks} gate behaviour checks passed")
     return 0
 
 
