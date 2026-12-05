@@ -345,6 +345,10 @@ python scripts/smoke.py
     - 反复以 admin 登录会被 homeserver 打 **429 Too Many Requests**，持续数分钟；
     - 诊断时优先用 worker/manager 容器里已有的 `AGENTTEAMS_*_MATRIX_TOKEN` 读房间，不要反复登录。
 
+以上第 7–10 条的处置原则见 `docs/adr/0002-upstream-defect-handling.md`：默认停在 L1（配置绕行），
+L2（补丁）只给 `prepare-skills` 竞态留了口子。对应的上游 issue 草稿已写好、**尚未提交**，在
+`docs/upstream-issues/`（清单见该目录 README）；提交后要把 issue 链接补回本表第 7–10 条。
+
 
 ### 6.2 业务层
 
