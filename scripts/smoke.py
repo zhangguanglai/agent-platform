@@ -289,6 +289,20 @@ def check_contract_version(lock: dict, checks: Checks) -> None:
         checks.ok("manifest contract", f"{expected} (declared in lock)")
 
 
+def check_gate_selftest(checks: Checks) -> None:
+    """Prove the gates actually reject broken trees (a gate that always passes is worthless)."""
+    script = ROOT / "scripts" / "selftest.py"
+    if not script.is_file():
+        checks.warn("gate selftest", "scripts/selftest.py missing")
+        return
+    proc = run([sys.executable, str(script)], timeout=300)
+    tail = [ln for ln in proc.stdout.splitlines() if ln.startswith("RESULT")]
+    if proc.returncode == 0:
+        checks.ok("gate selftest", tail[0] if tail else "ok")
+    else:
+        checks.fail("gate selftest", tail[0] if tail else f"exit {proc.returncode}")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--offline", action="store_true", help="skip docker/agt/dashboard checks")
@@ -298,6 +312,7 @@ def main(argv: list[str] | None = None) -> int:
     checks = Checks()
     check_render(checks)
     check_skills(checks)
+    check_gate_selftest(checks)
     lock = load_lock(checks)
     profile = load_profile(checks)
     if lock:

@@ -17,6 +17,7 @@ python scripts/render.py --app chip-deep   # 渲染出 build/chip-deep/agentteam
 python scripts/smoke.py               # 静态 + 平台活体冒烟
 python scripts/smoke.py --offline     # 只跑静态部分（无 Docker 时）
 python scripts/build_skills.py --check     # 技能包与 skills.lock.yaml 是否一致
+python scripts/selftest.py            # 反证：故意改坏配置，确认上面的门禁真的会 FAIL
 ```
 
 应用资源清单（先 Worker → Team → Human）：

@@ -27,7 +27,8 @@ DSH 的 workspace 是绑定目录的持久记录，session 的 `cwd` 在创建�
 平台闭环已在本机跑通，工作台仓脚手架已建成并通过门禁；剩下的是**接远端、开 PR、配 MCP、接第二个应用**。
 
 - 8 个容器全部 Running，5 Worker healthy，Team `chipdeep-squad` Active（2026-12-05 复测）。
-- `AgentPlatform` 已 `git init`，P1 脚手架（profiles/skills/lock/render/smoke/ADR/policies/prompts/runbooks/evals）已落地，**尚无 commit、尚无远端**。
+- `AgentPlatform` 已 `git init`，P1 脚手架（profiles/skills/lock/render/smoke/ADR/policies/prompts/runbooks/evals）已落地并**完成首个 commit**（`0fe7713`，58 files / 3671 lines）；**尚无远端、未 push**。
+- 门禁已可自证：`scripts/selftest.py` 故意改坏配置，验证 `render.py` / `build_skills.py` 真的会 FAIL（7/7 通过）。
 - `chip-deep` 的 `ai/task-0003-path-authority` **已 rebase 并已推到 `origin`**（外部完成，非本 session）；PR 是否存在未知（本机无 `gh`、无 GitHub token）。
 - GitHub MCP **仍未配置**，Agent 还不能自动开 PR。
 
@@ -87,7 +88,7 @@ ai/task-0003-path-authority
 
 路径：`D:\MyWorkspace\agent-platform`（**小写**；旧文档里的 `D:\MyWorkspace\AgentPlatform` 不存在）。
 
-当前：**已 `git init -b main`，P1 脚手架已落地并通过静态门禁**；尚无 commit、尚无远端。
+当前：**已 `git init -b main`，P1 脚手架已落地并通过静态门禁，首个 commit `0fe7713` 已在本地提交**；尚无远端、未 push。
 
 远端（**待人类决定**，不要自行创建）：
 
@@ -98,8 +99,9 @@ git@github.com:zhangguanglai/agent-platform.git
 已验证可用的命令：
 
 ```powershell
-python scripts/render.py --check       # PASS 0 error
+python scripts/render.py --check        # PASS 0 error
 python scripts/build_skills.py --check  # PASS 6 skills
+python scripts/selftest.py              # PASS 7/7：门禁确实会拦住坏配置
 python scripts/smoke.py --offline       # PASS 0 error
 python scripts/smoke.py                 # 连平台：8/8 容器、5/5 Worker、Team Active、Dashboard 200
 ```
@@ -118,12 +120,12 @@ agent-platform/
 ├─ policies/{permissions.yaml,branch-protection.md,approval-matrix.md}
 ├─ tasks/templates/               # spec/acceptance/plan/progress/test-report/review/result
 ├─ evals/{smoke,scenarios}/       # S-001 平台闭环、S-002 task-0003 复演
-├─ scripts/{render,build_skills,smoke,import_legacy_squad}.py
+├─ scripts/{render,build_skills,smoke,selftest,import_legacy_squad}.py
 ├─ runbooks/{install,apply-profile,upgrade,incident,rollback}.md
 ├─ observability/README.md
 ├─ patches/README.md              # 上游补丁流程（当前无补丁）
 ├─ docs/adr/0001-four-plane-architecture.md
-└─ .github/workflows/validate.yml # 只读 CI：render + skills lock + offline smoke + 禁止入库扫描
+└─ .github/workflows/validate.yml # 只读 CI：render + skills lock + selftest + offline smoke + 禁止入库扫描
 ```
 
 
@@ -310,22 +312,27 @@ python scripts/smoke.py
 3. 验证已固化：`python scripts/smoke.py` 全 PASS（含容器、digest、Worker、Team、Dashboard）。
 4. 达成：5 Worker Running、Team Active、`skillWarnings` 为空。
 
-### P1：建立 AgentPlatform 工作台 —— 🟡 已完成 7/8，仅差 commit + 远端
+### P1：建立 AgentPlatform 工作台 —— 🟢 7/8 完成，仅差远端
 
 | # | 项 | 状态 |
 |:--|:--|:--|
-| 1 | `git init` + 远端 | 🟡 已 `git init -b main`；**无 commit、无远端**（远端地址待人类决定） |
+| 1 | `git init` + 远端 | 🟡 已 `git init -b main` + 首个 commit `0fe7713`；**无远端、未 push**（远端地址/可见性待人类决定） |
 | 2 | 建目录 | ✅ profiles/skills/prompts/policies/versions/scripts/evals/runbooks/observability/tasks/patches/docs |
 | 3 | 迁 `chip-deep/docs/agent-squad/` 配置 | ✅ `profiles/chip-deep/{profile,team,human}.yaml` + `workers/*.yaml`（来源 commit `2892081`） |
-| 4 | 迁 `.agent/skills/src/` | ✅ 6 个技能 + `skills/dist/*.zip` + `skills/skills.lock.yaml` |
-| 5 | `versions/platform.lock.yaml` | ✅ 4 镜像锁 digest，`smoke.py` 校验本地 digest 一致 |
-| 6 | `scripts/render.py`、`scripts/smoke.ps1` | ✅ 用 `.py` 实现 `render.py` + `smoke.py` + `build_skills.py`（跨平台、与 AGENTS.md 命令一致） |
+| 4 | 迁 `.agent/skills/src/` | ✅ 6 个技能 + `skills/dist/*.zip` + `skills/skills.lock.yaml` + `skills/builtin.yaml`（13 个上游内置技能登记） |
+| 5 | `versions/platform.lock.yaml` | ✅ 4 镜像锁 digest（已逐个 `docker image inspect` 核对），`smoke.py` 校验本地 digest 一致 |
+| 6 | `scripts/render.py`、`scripts/smoke.ps1` | ✅ 用 `.py` 实现 `render.py` + `smoke.py` + `build_skills.py` + `selftest.py`（跨平台、与 AGENTS.md 命令一致） |
 | 7 | `docs/adr/0001-four-plane-architecture.md` | ✅ |
-| 8 | 跑通门禁 | ✅ `render.py --check` / `build_skills.py --check` / `smoke.py` 全 PASS |
+| 8 | 跑通门禁 | ✅ `render.py --check` / `build_skills.py --check` / `selftest.py` / `smoke.py --offline` / `smoke.py` 全 PASS |
 
 > 偏离说明：P1.6 原写 `smoke.ps1`，实际用 `smoke.py`。理由：AGENTS.md 的验证命令是
 > `python scripts/smoke.py`，且 CI（`.github/workflows/validate.yml`）在 Linux 上跑，
 > `.ps1` 无法复用。
+>
+> 补充（`0fe7713` 之后）：新增 `scripts/selftest.py` 做**门禁反证**——它把工作区复制到临时目录，
+> 逐个改坏（重名 Worker、Leader 不在成员里、引用不存在的技能、镜像未锁 digest、identity 为空、
+> 技能 frontmatter 名不符），断言对应门禁必须 FAIL。起因是发现“门禁全绿”本身不可信：
+> 没有任何测试证明它会红。它已接入 CI 与 `smoke.py --offline`。
 
 ### P2：修复平台闭环的薄弱点
 

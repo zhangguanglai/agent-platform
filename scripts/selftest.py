@@ -1,0 +1,167 @@
+"""Negative tests for the platform gates.
+
+A gate that always passes is worthless. This script copies the workspace to a
+temp root, breaks it in one specific way per case, and asserts the gate actually
+FAILS with the expected message.
+
+Usage:
+    python scripts/selftest.py            # run all cases
+    python scripts/selftest.py -k skill   # filter by name substring
+"""
+
+from __future__ import annotations
+
+import argparse
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+COPY = ("profiles", "skills", "versions", "scripts")
+
+
+def make_root(tmp: Path) -> Path:
+    """Copy the workspace pieces the gates need into a throwaway root."""
+    for name in COPY:
+        shutil.copytree(ROOT / name, tmp / name)
+    return tmp
+
+
+def run_gate(root: Path, script: str, *args: str) -> tuple[int, str]:
+    proc = subprocess.run(
+        [sys.executable, str(root / "scripts" / script), *args],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    return proc.returncode, proc.stdout + proc.stderr
+
+
+def load(path: Path) -> dict:
+    return yaml.safe_load(path.read_text(encoding="utf-8"))
+
+
+def dump(path: Path, doc: dict) -> None:
+    path.write_text(yaml.safe_dump(doc, allow_unicode=True, sort_keys=False), encoding="utf-8")
+
+
+# ---------------------------------------------------------------- mutations
+
+
+def mutate_duplicate_worker(root: Path) -> None:
+    src = root / "profiles" / "chip-deep" / "workers" / "verifier.yaml"
+    dst = root / "profiles" / "chip-deep" / "workers" / "verifier-copy.yaml"
+    doc = load(src)
+    doc["metadata"]["name"] = "verifier"  # same name as the original
+    dump(dst, doc)
+
+
+def mutate_leader_missing(root: Path) -> None:
+    """Point the team at a leader that does not exist as a Worker."""
+    path = root / "profiles" / "chip-deep" / "team.yaml"
+    doc = load(path)
+    for member in doc["spec"]["workerMembers"]:
+        if member.get("role") == "team_leader":
+            member["name"] = "ghost-leader"
+    dump(path, doc)
+
+
+def mutate_unknown_skill(root: Path) -> None:
+    path = root / "profiles" / "chip-deep" / "workers" / "python-dev.yaml"
+    doc = load(path)
+    doc["spec"]["skills"] = list(doc["spec"].get("skills") or []) + ["no-such-skill"]
+    dump(path, doc)
+
+
+def mutate_unpinned_image(root: Path) -> None:
+    path = root / "versions" / "platform.lock.yaml"
+    doc = load(path)
+    doc["spec"]["control"]["images"]["controller"] = "repo/agentteams-embedded:v1.2.9"
+    dump(path, doc)
+
+
+def mutate_skill_frontmatter(root: Path) -> None:
+    path = root / "skills" / "src" / "chipdeep-pr-review" / "SKILL.md"
+    path.write_text(
+        path.read_text(encoding="utf-8").replace("name: chipdeep-pr-review", "name: wrong-name", 1),
+        encoding="utf-8",
+    )
+
+
+def mutate_empty_identity(root: Path) -> None:
+    path = root / "profiles" / "chip-deep" / "workers" / "repo-analyst.yaml"
+    doc = load(path)
+    doc["spec"]["identity"] = "   "
+    dump(path, doc)
+
+
+CASES = [
+    ("render.py", "duplicate worker name", mutate_duplicate_worker, "duplicate"),
+    ("render.py", "team leader not in workers", mutate_leader_missing, "team_leader"),
+    ("render.py", "unknown skill reference", mutate_unknown_skill, "unknown skill"),
+    ("render.py", "image not pinned by digest", mutate_unpinned_image, "digest-pinned"),
+    ("render.py", "empty identity", mutate_empty_identity, "identity"),
+    ("build_skills.py", "skill frontmatter name mismatch", mutate_skill_frontmatter, "frontmatter name"),
+]
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("-k", "--filter", default="", help="only run cases whose name contains this")
+    args = parser.parse_args(argv)
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
+    cases = [c for c in CASES if args.filter in c[1]]
+    if not cases:
+        print(f"FAIL: no case matched {args.filter!r}")
+        return 1
+
+    failures = 0
+    with tempfile.TemporaryDirectory(prefix="agentplatform-selftest-") as tmpdir:
+        base = Path(tmpdir)
+        # 1. baseline must pass, otherwise every later assertion is meaningless
+        clean = make_root(base / "clean")
+        code, out = run_gate(clean, "render.py", "--check")
+        if code != 0:
+            print("[FAIL] baseline render.py --check should pass")
+            print(out[-800:])
+            return 1
+        code, out = run_gate(clean, "build_skills.py", "--check")
+        if code not in (0, 1) or "PASS" not in out:
+            print("[FAIL] baseline build_skills.py --check should pass (skills.lock.yaml copied)")
+            print(out[-800:])
+            return 1
+        print("  [PASS] baseline: gates pass on the unmodified tree")
+
+        # 2. each mutation must be caught by the right gate with the right reason
+        for index, (script, name, mutate, expect) in enumerate(cases):
+            root = make_root(base / f"case{index}")
+            mutate(root)
+            code, out = run_gate(root, script, "--check")
+            if code == 0:
+                print(f"  [FAIL] {name}: {script} accepted a broken tree")
+                failures += 1
+                continue
+            if expect not in out:
+                print(f"  [FAIL] {name}: {script} failed but for another reason (wanted {expect!r})")
+                print("        " + " | ".join(ln.strip() for ln in out.splitlines() if "[FAIL]" in ln)[:300])
+                failures += 1
+                continue
+            print(f"  [PASS] {name}: caught by {script}")
+
+    print()
+    if failures:
+        print(f"RESULT FAIL: {failures} gate(s) did not catch a defect")
+        return 1
+    print(f"RESULT OK: {len(cases) + 1} gate behaviour checks passed")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -232,8 +232,10 @@ def validate_profile(path: Path, lock: dict, builtin: set[str], report: Report) 
                     f"unknown skill {skill!r}: not in skills/src/ nor skills/builtin.yaml",
                 )
         for key in ("identity", "soul", "agents"):
+            # An empty identity/soul/agents block still "works" but produces an agent with no
+            # instructions, so fail closed: a silently blank Worker is worse than a red gate.
             if not str(wspec.get(key) or "").strip():
-                report.warn(f"{where}/workers/{wf.name}", f"spec.{key} is empty")
+                report.error(f"{where}/workers/{wf.name}", f"spec.{key} is empty")
         by_name[name] = doc
         worker_docs.append((wf, doc))
 
