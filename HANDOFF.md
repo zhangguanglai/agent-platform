@@ -372,7 +372,25 @@ python scripts/smoke.py
       平台不会把已创建的 planned 主任务重新投递给重启后的 Leader，于是任务变成死单；
     - 对 S-001 的含义：这不再是“派发顺序没写对”，而是 DSH 会话状态机 + 平台任务状态机之间的空洞；
       `spec.runConstraints` 里“先 wake 再派发”的约束**不足以**让闭环成立，需要平台侧的 redelivery 或对账器；
-    - 已知代价：这轮留下了 6 个 `planned`、1 个 `blocked` 任务（含本轮的超时单），尚无自动清理。
+    - 已知代价：这轮留下了 6 个 `planned`、1 个 `blocked` 任务；已在 19:00 用
+      `agt task cancel <id> --team chipdeep-squad --reason ...` 清掉 4 个主任务（含本轮超时单），
+      任务表只剩 1 个 `blocked` 节点（`exec-a8ad2fc9`，父任务已取消）与 1 个非本流程的周报任务。
+
+13. **清理死单后的第三次重跑：Manager 建出的主任务没有 room，handoff 永久停在 queued**（2026-12-05 19:00）
+    - 前置：4 个死单已 cancel，5 个 Worker 全部 `sleep`→`wake` 重建会话；`dev-lead` 于 11:00:04Z 启动、
+      11:00:06Z `runtime.ready`（`evidence: matrix_sync_and_task_scan`）；
+    - 19:00:48 主任务 `task-e7b23233f96e99d55b4b3ff5c795bc5d` 建成，但 `roomId=null`、
+      `notifications.handoff={status: queued, recipient: dev-lead}`；
+    - 对照：更早的 `task-64ec0d88...` 有 `roomId=!Vv2nJlDwJzwQXcTIWF:matrix-local.agentteams.io:18080`
+      且 Leader 真在跑；`task-d59012...` 与本次一样 `roomId=null`；
+    - `dev-lead` 在 `runtime.ready` 之后**零事件**（没有一次模型调用），说明消息从未投递；
+    - Manager 侧 : `message.received` 11:00:18Z → `mcp__teamharness__task` `tool.end status=completed`
+      11:00:38Z → 回执 11:00:42Z，即 Manager 认为自己建任务成功了；
+    - 结论：**handoff 依赖 room，而 room 没建出来时没有任何重试或告警**，任务静默变死单。
+      这是比第 12 条更早的断点：Leader 根本没被唤醒，不涉及推理与会话恢复；
+    - 证据 `evals/results/S-001-20261205T110700Z.json`（`verdict: handoff_not_delivered`）；
+    - 待确认：room 何时由谁创建（Manager 的工具调用参数差异，还是 controller 侧 fanout 失败），
+      目前 controller 日志在该时段没有任何 room 相关输出。
 
 以上第 7–12 条的处置原则见 `docs/adr/0002-upstream-defect-handling.md`：默认停在 L1（配置绕行），
 L2（补丁）只给 `prepare-skills` 竞态留了口子。对应的上游 issue 草稿已写好、**尚未提交**，在
