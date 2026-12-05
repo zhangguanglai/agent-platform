@@ -24,13 +24,14 @@ DSH 的 workspace 是绑定目录的持久记录，session 的 `cwd` 在创建�
 
 ## 1. 一句话状态
 
-平台闭环已在本机跑通，工作台仓脚手架已建成并通过门禁；剩下的是**接远端、开 PR、配 MCP、接第二个应用**。
+平台闭环**只跑通了一半**：派发与执行可用，Leader 收口不可用（S-001 实跑证据见 `evals/results/S-001-20261205-blocked.json`）；工作台仓脚手架已建成并通过门禁，剩下的是**给 token 补 Workflows 权限以完成首推、修收口缺陷、开 PR、接第二个应用**。
 
-- 8 个容器全部 Running，5 Worker healthy，Team `chipdeep-squad` Active（2026-12-05 复测）。
-- `AgentPlatform` 已 `git init`，P1 脚手架（profiles/skills/lock/render/smoke/ADR/policies/prompts/runbooks/evals）已落地并**完成首个 commit**（`0fe7713`，58 files / 3671 lines）；**尚无远端、未 push**。
+- 常驻 3 容器（controller/manager/dashboard）+ 5 Worker 容器按需启停；Manager 已切 DSH，`ready=true`（2026-12-05 复测）。
+- `AgentPlatform` 已 `git init`，P1 脚手架（profiles/skills/lock/render/smoke/ADR/policies/prompts/runbooks/evals）已落地并**完成 4 个 commit**；远端 `origin` 已配置为 `https://github.com/zhangguanglai/agent-platform`，**首推被 GitHub 拒绝**：fine-grained PAT 缺 Workflows 写权限（见 `runbooks/github-access.md`）。
 - 门禁已可自证：`scripts/selftest.py` 故意改坏配置，验证 `render.py` / `build_skills.py` 真的会 FAIL（7/7 通过）。
-- `chip-deep` 的 `ai/task-0003-path-authority` **已 rebase 并已推到 `origin`**（外部完成，非本 session）；PR 是否存在未知（本机无 `gh`、无 GitHub token）。
-- GitHub MCP **仍未配置**，Agent 还不能自动开 PR。
+- `scripts/smoke_task.py` 已能真派发 S-001 只读任务（经 Matrix admin 身份发消息给 Manager 房间，非 `agt message`）；**实跑结果：worker 真跑了，节点收口没发生**（§6.1 第 7–10 条）。
+- `chip-deep` 的 `ai/task-0003-path-authority` **已 rebase 并已推到 `origin`**（外部完成，非本 session）；PR 是否存在未知（本机无 `gh`、无 GitHub 网页登录）。
+- GitHub 访问已定方案：**GitHub App + token**，token 从环境变量 `github_pat` 取（`scripts/git_push.py` 负责注入，不落盘）；GitHub MCP 仍未配置。
 
 ---
 
@@ -147,7 +148,7 @@ agent-platform/
 |---|---|---|
 | AgentTeams core/controller | v1.2.9 | 嵌入镜像已拉取 |
 | Dashboard | v1.4.4 | 经典模式，`AGENTTEAMS_UNIFIED_ENTRY=0` |
-| Manager | QwenPaw `:latest` | **未锁 digest**，有风险 |
+| Manager | `agentteams-harness-deepseek:v1.2.9` | 2026-12-05 由 QwenPaw 切到 DSH；`ready=true`；qwenpaw 旧 digest 记在锁里作回滚位 |
 | DSH Worker | `agentteams-harness-deepseek:v1.2.9` | 5 个 Worker |
 | DSH 包 | `@deepseek-ai/dsh@0.1.1-rc.2` | 集成镜像内固定 |
 | 模型 | `deepseek-flash` | API 实际 ID；`deepseek-v4.1-flash` 不存在 |
@@ -182,21 +183,30 @@ Manager workspace:    /root/manager-workspace
 - 可以读，**不要提交、不要粘贴到聊天/文档**；
 - 变量名包括 `AGENTTEAMS_ADMIN_USER`、`AGENTTEAMS_ADMIN_PASSWORD`、`AGENTTEAMS_LLM_API_KEY` 等。
 
-### 4.4 当前状态（2026-12-05 复测：全部运行中）
+### 4.4 当前状态（2026-12-05 复测：0 error / 0 warning）
 
 Docker Desktop 已在运行，`python scripts/smoke.py` 全绿：
 
 ```text
-[PASS] containers running: 8/8
+[PASS] render --check: PASS: 0 error(s), 0 warning(s)
+[PASS] skills lock + dist: PASS: 6 skills, dist + skills.lock.yaml in sync
+[PASS] gate selftest: RESULT OK: 7 gate behaviour checks passed
+[PASS] core containers: 3/3 running
+[PASS] worker containers: 1 running, 4 sleeping (scale-to-zero)
 [PASS] digest control.controller / control.dashboard / manager.manager / worker.worker
 [PASS] workers present: 5/5
-[PASS] workers healthy: 5 workers Running, no skillWarnings
+[PASS] workers healthy: 5 workers healthy, no skillWarnings (4 sleeping)
 [PASS] team: chipdeep-squad phase=Active
-[WARN] manager default: ready=False welcomeSent=False (requireManagerReady=false in lock)
+[PASS] manager default: ready=True welcomeSent=True
 [PASS] dashboard: http://127.0.0.1:13000/ -> 200
 [PASS] builtin skills: 19 deployed (declared 13)
 [PASS] controller version: v1.2.9 embedded
+RESULT OK: 0 error(s), 0 warning(s)
 ```
+
+> **Worker 空闲是正常态**：平台在无任务时把 5 个 worker 容器缩到 0（`phase=Sleeping`、
+> `containerState=stopped`），只留 controller / manager / dashboard 常驻。smoke 只在
+> `phase != Sleeping` 且容器缺失时才判 FAIL —— 早期版本把正常空闲误判成故障，已修。
 
 容器名（已验证）：
 
@@ -267,33 +277,74 @@ python scripts/smoke.py
 ### 6.1 平台层
 
 1. **Manager 原生任务派发不稳定**
-   - `agt task create` 成功，但 Leader handoff 不总是投递；
-   - 本次 TASK-0002/0003 都用 Leader token 手动 `agt task plan` 才跑起来；
-   - Leader token 在 controller `/tmp/leader-token`，临时文件，重启会丢；
-   - 需要在新工作台里把“创建 → 派发 → Leader 接单”固化成 smoke 测试。
+   - `agt task create` 在容器外**不可用**：报 `original conversation context unavailable; use the native task tool`，
+     任务只能由 Manager 在自己的会话里用原生 task 工具创建；
+   - `agt message` 同样不可用：报 `Matrix URL and current agent token are required`（controller 不是 agent）；
+   - 现在可行路径是 Matrix client-server API 以 admin 身份发消息给 Manager 房间（`scripts/smoke_task.py`），
+     Manager 收到后创建并派发任务；
+   - 观察：任务记录 `status=planned` 持续一段时间，实际 Leader 已在处理（日志有 `inference.begin`），
+     `planned` 不等于没跑。
 
-2. **Manager `ready=false`、Dashboard `degraded=true`**
-   - 上次运行态；不影响 Worker 执行，但影响 Dashboard 的技能/健康页面；
-   - 需要查 Manager 健康检查、welcome、通知配置。
+2. ~~**Manager `ready=false`**~~ —— ✅ 已解决
+   - 切到 `deepseek-harness` 后 `ready=true`、`welcomeSent=true`（2026-12-05）；
+   - 锁里 `requireManagerReady` 已改为 `true`，再退回去 smoke 会红。
 
-3. **Manager 镜像未锁 digest**
-   - 使用 `agentteams-manager-qwenpaw:latest`；
-   - 生产必须改为 digest，并记录到 `platform.lock.yaml`。
+3. ~~**Manager 镜像未锁 digest**~~ —— ✅ 已解决
+   - 现为 `agentteams-harness-deepseek:v1.2.9@sha256:1c33512204a6...`；
+   - qwenpaw 时期的 `:latest@sha256:6fdba9cc...` 记在锁的 `spec.manager.previous` 作为回滚位。
 
 4. **技能源不持久**
    - controller `/root/worker-skills` 是手工复制的；
    - controller 重建后丢失；
    - 新工作台要把 skill 源纳入 `skills/src/`，启动时同步。
 
-5. **GitHub MCP 未配置**
-   - `github_pat` 当前 API 401；
-   - Agent 不能自动开 PR/评论/读 Issue；
-   - 需要新的 fine-grained PAT 或 GitHub App。
+5. **GitHub 首推被拒（token 权限）**
+   - 远端已配置；`git push` 报 `refusing to allow a Personal Access Token to create or update
+     workflow .github/workflows/validate.yml without workflow scope`；
+   - 原因不是历史或文件，是 fine-grained PAT 缺 **Workflows: Read and write**；
+   - 补权限后 `python scripts/git_push.py origin main` 即可，无需改写提交；
+   - 机制与权限表见 `runbooks/github-access.md`。
 
 6. **Matrix 中文编码**
    - Manager/Worker 侧中文消息显示 Latin-1 mojibake；
    - ASCII 指令正常；
    - 平台侧问题，不是任务内容问题。
+
+7. **派发给 Sleeping worker 不会自动唤醒它**（2026-12-05 实跑发现，未修）
+   - 空闲 6 小时后 5 个 worker 容器 `Exited (0)`、`phase=Sleeping`；
+   - Manager 建任务、Leader 建 DAG、节点 `assigned -> repo-analyst` 之后，**20 分钟没有任何东西启动容器**；
+   - 手动 `agt worker wake --name repo-analyst` 立刻恢复（`phase=Running`、`Phase: Ready`）；
+   - 临时对策：`scripts/smoke_task.py --prewake` 在派发前先唤醒全队；根治要改上游（controller 在分配节点时唤醒目标 worker）。
+
+8. **唤醒后首次推理踩 skill 目录竞态**（未修）
+   - 同一秒出现两条 `inference.begin`，随后
+     `inference.failed :: DeepSeek Harness task failed: Error: refusing to replace unmarked skill directory:
+     /root/agentteams-fs/agents/<name>/runtime/dsh-skills`；
+   - 根因在镜像内 `.../adapters/deepseek-harness/prepare-skills.js`：两个并发 run，A 先 `rm -rf` 目录，
+     B 的 `stat('.teamharness-dsh-skill-root')` 落空即抛错（marker 在删除与重建之间不可见）；
+   - 不是权限、不是内容问题，两个 worker 的 marker 完全相同；
+   - 规避：避免同一秒对同一 worker 发起两次推理（例如先 wake 再派发，而不是 wake 后立刻重发消息）。
+
+9. **Leader 会话恢复后无法推进 DAG**（未修，当前最大阻塞）
+   - `dev-lead` 在 08:32 连续三次 `turn.failed :: Message is not admitted for normal inference or tools`
+     （`layer: agent_turn`，`error_code: UNKNOWN`，`event_id: recovery:...`）；
+   - 同段日志里有 `tool.end Error: unknown tool "bash"`（`bash` 在其它时段可用，说明是恢复时的会话/工具集不一致）；
+   - 重启 Leader（`agt worker sleep` → `wake`）后不再报错，但主任务节点仍停在
+     `inspect=assigned / verify=planned`，直到超时也没有推进；
+   - 结论：**worker 执行链路可用，Leader 的收口链路不可用**。
+
+10. **执行节点停在 `assigned`，闭环无法收口**（未修）
+    - `exec-957c...` 由 `repo-analyst` 执行：日志显示 30+ 次 `bash` 真实调用、`inference.end` 正常结束，
+      但任务状态始终 `assigned`，DAG 的下游 `verify` 永远 `planned`；
+    - 同队此前也有接口写 `submitted` 的节点（`exec-a8ad2fc9...`）停在 `submitted` 不再前进；
+    - 观测：节点状态与 worker 实际执行**不同步**（`agt task get` 显示 `assigned` 时日志里已在跑），
+      收口依赖 MCP `mcp__teamharness__task` 的回写，而回写没有生效或回写到别的 exec id。
+    - `chip-deep` 侧证据：跑完后 `git status --short` 为空、HEAD 未变（`2892081`），只读约束**确实被遵守**。
+
+11. **Matrix 登录有速率限制**
+    - 反复以 admin 登录会被 homeserver 打 **429 Too Many Requests**，持续数分钟；
+    - 诊断时优先用 worker/manager 容器里已有的 `AGENTTEAMS_*_MATRIX_TOKEN` 读房间，不要反复登录。
+
 
 ### 6.2 业务层
 
@@ -316,7 +367,7 @@ python scripts/smoke.py
 
 | # | 项 | 状态 |
 |:--|:--|:--|
-| 1 | `git init` + 远端 | 🟡 已 `git init -b main` + 首个 commit `0fe7713`；**无远端、未 push**（远端地址/可见性待人类决定） |
+| 1 | `git init` + 远端 | 🟡 `git init -b main` + 3 个 commit；远端已配置 `origin https://github.com/zhangguanglai/agent-platform`；**首推被 GitHub 拒绝**（PAT 缺 Workflows 写权限），见 `runbooks/github-access.md` |
 | 2 | 建目录 | ✅ profiles/skills/prompts/policies/versions/scripts/evals/runbooks/observability/tasks/patches/docs |
 | 3 | 迁 `chip-deep/docs/agent-squad/` 配置 | ✅ `profiles/chip-deep/{profile,team,human}.yaml` + `workers/*.yaml`（来源 commit `2892081`） |
 | 4 | 迁 `.agent/skills/src/` | ✅ 6 个技能 + `skills/dist/*.zip` + `skills/skills.lock.yaml` + `skills/builtin.yaml`（13 个上游内置技能登记） |
@@ -336,10 +387,20 @@ python scripts/smoke.py
 
 ### P2：修复平台闭环的薄弱点
 
-1. ~~锁 Manager/DSH 镜像 digest~~ ✅ 已写入 `platform.lock.yaml` 并纳入 smoke 校验。
-2. 固化“Manager/Leader 创建并派发任务”的 smoke：场景已写（`evals/smoke/S-001-squad-minimal-loop.md`），**尚未自动化**。
-3. 配置 GitHub MCP（未动，缺 token/网关路由）。
-4. 把 `test_path_authority.py` 接入 chip-deep CI（未动，属业务仓）。
+1. ~~锁 Manager/DSH 镜像 digest~~ ✅ Manager 已切 `deepseek-harness:v1.2.9` 并锁 digest；`requireManagerReady: true` 纳入 smoke。
+2. “Manager/Leader 创建并派发任务”的 smoke —— 🟡 **已自动化并实跑，闭环未通过**
+   - `scripts/smoke_task.py`：默认 dry-run，`--apply` 真派发，`--prewake` 先唤醒全队；
+     以 Matrix admin 身份给 Manager 房间发只读任务，轮询任务终态并校验证据，结果写 `evals/results/S-001-*.json`；
+   - **实跑结论（2026-12-05，见 `evals/results/S-001-20261205-blocked.json`）**：
+     - 通过的部分：Manager（DSH）收到消息 → 建主任务 → Leader 建 2 节点 DAG → 派给 repo-analyst →
+       worker 真实执行只读 git 命令（30+ 次 `bash` 调用）→ `chip-deep` 全程无写入（`git status --short` 为空）；
+     - 未通过的部分：执行节点收口（停在 `assigned`）、Leader 会话恢复报错、下游 `verify` 永远不被触发；
+   - 因此 S-001 的判定是 **“派发与执行可用，收口与复核不可用”**，人工步骤（唤醒 worker、推进节点）目前不可省；
+   - 场景文档仍是 `evals/smoke/S-001-squad-minimal-loop.md`；平台缺陷细目见 §6.1 第 7–10 条。
+3. GitHub 访问 —— 🟡 方案已定：**GitHub App + token，取自环境变量 `github_pat`**；
+   `scripts/git_push.py` 单次注入、不落盘；`runbooks/github-access.md` 写清所需权限。
+   当前卡在 token 缺 **Workflows: Read and write**（仓库里有 `validate.yml`），补权限即可首推。
+4. 把 `test_path_authority.py` 接入 chip-deep CI（未动，属业务仓；需要 PR 通道）。
 
 ### P3：接入 tradingagents
 
@@ -386,6 +447,26 @@ git log --oneline -5
 python tests/test_path_authority.py -v
 python -m ruff check . --no-cache
 ```
+
+### GitHub 推送（已定方案：App + token，不落盘）
+
+```powershell
+python scripts/git_push.py origin main --dry-run   # 看会推什么
+python scripts/git_push.py origin main             # token 从 $env:GITHUB_PAT 取，单次注入
+```
+
+- token 需要 **Workflows: Read and write**（仓库里有 `validate.yml`），否则 push 被拒；
+- 权限表、轮换、GitHub App 换法见 `runbooks/github-access.md`。
+
+### 平台任务冒烟（S-001）
+
+```powershell
+python scripts/smoke_task.py            # dry-run：只打印将发给 Manager 的任务文本
+python scripts/smoke_task.py --apply    # 真派发，轮询到终态，证据写 evals/results/
+```
+
+> `agt task create` / `agt message` 在容器外不可用（需要 agent 会话上下文）；
+> 脚本以 Matrix admin 身份登录 `127.0.0.1:18080` 后给 Manager 房间发消息。
 
 ### GitHub MCP（待配置）
 
@@ -452,6 +533,10 @@ docker exec agentteams-controller sh -c "agt gateway mcps call github --tool get
 3. 汇总“已完成 / 未完成 / 当前阻塞”
 4. 从 HANDOFF.md 的 P2 继续（P0/P1 已完成，不要重做）
 
+P2 的当前入口是“S-001 闭环不通过”（见 §7 P2.2 与 §6.1 第 7–10 条）：
+- 先看 `evals/results/S-001-20261205-blocked.json` 了解实跑证据；
+- worker 会跑、Leader 不会收口，这是当前最大的平台缺陷，不要把它当成“任务没派出去”。
+
 每完成一个阶段就更新 HANDOFF.md 第 4 节“当前状态”，
 并在 HANDOFF.md 第 7 节把已完成项改成 ✅。
 ```
@@ -460,15 +545,16 @@ docker exec agentteams-controller sh -c "agt gateway mcps call github --tool get
 
 ## 11. 待用户拍板的决策
 
-1. `AgentPlatform` 远端地址：`git@github.com:zhangguanglai/agent-platform.git` 是否可用？（本 session 未创建远端，也未 commit）
-2. 可见性：私有还是公开？
-3. 是否现在做首次 commit（当前 17 个顶层条目全部未跟踪）？
-4. Manager 运行时：继续 QwenPaw（`ready=false`、`:latest` 无 tag），还是切 DSH Manager？
+1. ~~`AgentPlatform` 远端地址~~ ✅ 已定：`https://github.com/zhangguanglai/agent-platform`（公开），`origin` 已配置。
+2. ~~可见性~~ ✅ 已定：公开。
+3. ~~首次 commit~~ ✅ 已做（`0fe7713`、`9622715`，见 §3.2）。剩 push，卡在 PAT 权限，见 §6.1 第 5 条。
+4. ~~Manager 运行时~~ ✅ 已定并执行：切 `deepseek-harness:v1.2.9`，`ready=true`。
 5. tradingagents 集成模式：纯代码仓 / 代码+服务 / 纯服务？
 6. 平台隔离级别：L1 共享 / L2 命名空间 / L3 实例隔离？
 7. 是否把 `docs/agent-squad` 从 `chip-deep` 完全移出（现已由 `profiles/chip-deep/` 接管）？
 8. 是否把 `.agent/tasks` 保留在业务仓（建议保留，便于 PR 审计）？
-9. GitHub 访问方式：装 `gh` CLI，还是配 GitHub App + token 存 Higress？
+9. ~~GitHub 访问方式~~ ✅ 已定：GitHub App + token，取环境变量 `github_pat`；首推被拒是权限项缺失，不是方案变更（补 `Workflows: Read and write`）。
+10. **新问题**：S-001 暴露的 Leader 收口缺陷（§6.1 第 9、10 条）要不要改上游（给 AgentTeams 提 issue 或打补丁）？不改就只能靠人工唤醒与人工推进节点。
 
 ---
 

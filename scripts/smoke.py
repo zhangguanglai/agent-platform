@@ -141,14 +141,39 @@ def check_containers(lock: dict, checks: Checks) -> None:
         checks.fail("docker ps", (proc.stderr or "").strip()[:300])
         return
     running = {ln.strip() for ln in proc.stdout.splitlines() if ln.strip()}
-    missing = [c for c in expected if c not in running]
-    extra = sorted(
-        c for c in running if c.startswith("agentteams") and c not in expected
-    )
-    if missing:
-        checks.fail("containers running", f"missing/stopped: {missing}")
+    core = [c for c in expected if not c.startswith("agentteams-worker-")]
+    worker_containers = [c for c in expected if c.startswith("agentteams-worker-")]
+
+    missing_core = [c for c in core if c not in running]
+    if missing_core:
+        checks.fail("core containers", f"missing/stopped: {missing_core}")
     else:
-        checks.ok("containers running", f"{len(expected)}/{len(expected)}")
+        checks.ok("core containers", f"{len(core)}/{len(core)} running")
+
+    # Workers scale to zero while idle: a missing worker container is expected only while
+    # its Worker is Sleeping, and a Sleeping worker must not be reported as a failure.
+    doc = agt_json("workers", checks)
+    phases = {
+        f"agentteams-worker-{w.get('name')}": w.get("phase") for w in (doc or {}).get("workers", [])
+    }
+    unknown = [c for c in worker_containers if c not in running and c not in phases]
+    crashed = [
+        c
+        for c in worker_containers
+        if c not in running and phases.get(c) not in ("Sleeping", None)
+    ]
+    sleeping = [c for c in worker_containers if c not in running and phases.get(c) == "Sleeping"]
+    if crashed or unknown:
+        checks.fail(
+            "worker containers",
+            f"expected running: {crashed + unknown} (phase={ {c: phases.get(c) for c in crashed + unknown} })",
+        )
+    elif sleeping:
+        checks.ok("worker containers", f"{len(worker_containers) - len(sleeping)} running, {len(sleeping)} sleeping (scale-to-zero)")
+    else:
+        checks.ok("worker containers", f"{len(worker_containers)}/{len(worker_containers)} running")
+
+    extra = sorted(c for c in running if c.startswith("agentteams") and c not in expected)
     if extra:
         checks.warn("unexpected containers", f"{extra} (not in lock; harmless if intentional)")
 
@@ -186,9 +211,16 @@ def check_workers(lock: dict, profile: dict, checks: Checks) -> None:
         else:
             checks.ok("workers present", f"{len(expected_names)}/{len(expected_names)}")
     bad = []
+    sleeping = []
     for name, w in workers.items():
-        if w.get("phase") != "Running" or w.get("containerState") != "running":
-            bad.append(f"{name}={w.get('phase')}/{w.get('containerState')}")
+        phase = w.get("phase")
+        state = w.get("containerState")
+        # Sleeping is the idle state of this deployment (containers scale to zero); only
+        # Running requires a live container.
+        if phase == "Sleeping" and state in (None, "", "exited", "stopped"):
+            sleeping.append(name)
+        elif phase != "Running" or state != "running":
+            bad.append(f"{name}={phase}/{state}")
         if w.get("skillWarnings"):
             bad.append(f"{name} skillWarnings={w.get('skillWarnings')}")
         if team and w.get("team") != team:
@@ -196,7 +228,10 @@ def check_workers(lock: dict, profile: dict, checks: Checks) -> None:
     if bad:
         checks.fail("workers healthy", "; ".join(bad)[:400])
     else:
-        checks.ok("workers healthy", f"{len(workers)} workers Running, no skillWarnings")
+        detail = f"{len(workers)} workers healthy, no skillWarnings"
+        if sleeping:
+            detail += f" ({len(sleeping)} sleeping: {', '.join(sorted(sleeping))})"
+        checks.ok("workers healthy", detail)
 
 
 def check_teams(lock: dict, profile: dict, checks: Checks) -> None:

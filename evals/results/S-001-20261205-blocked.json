@@ -1,0 +1,88 @@
+{
+  "scenario": "S-001",
+  "run": "2026-12-05T08:26Z",
+  "recorded_by": "lead (manual evidence, loop did not reach a terminal state)",
+  "verdict": "blocked",
+  "verdict_detail": "dispatch and execution work; task closure and verification handoff do not",
+  "profile": {
+    "team": "chipdeep-squad",
+    "leader": "dev-lead",
+    "workers": ["dev-lead", "repo-analyst", "python-dev", "verifier", "code-reviewer"]
+  },
+  "manager": {
+    "runtime": "deepseek-harness",
+    "image": "agentteams-harness-deepseek:v1.2.9",
+    "ready": true,
+    "welcomeSent": true,
+    "room": "!wzoGY695tZMdVREFPN:matrix-local.agentteams.io:18080"
+  },
+  "tasks": [
+    {
+      "id": "task-64ec0d8857e2943f3aba30e02af624b1",
+      "title": "S-001 smoke: chip-deep HEAD 与最近 3 条提交只读汇报",
+      "status_at_timeout": "assigned",
+      "nodes": [
+        {
+          "id": "exec-957c3e9dc1e25e21768777c43bdb7a93",
+          "title": "chip-deep 只读仓库状态采集",
+          "assignee": "repo-analyst",
+          "status_at_timeout": "assigned",
+          "observed": "worker ran 30+ real bash calls and ended inference normally at 08:32:00Z and again at 08:39:24Z; the exec task never left 'assigned'"
+        },
+        {
+          "id": "exec-14df7e56dee5900258e38cb76908a625",
+          "title": "独立复核仓库状态汇报",
+          "assignee": "verifier",
+          "status_at_timeout": "planned",
+          "observed": "depends_on exec-957c..., never triggered"
+        }
+      ]
+    },
+    {
+      "id": "task-5da75cb0e8856c8565a635d5891bcee3",
+      "title": "S-001 smoke: chip-deep HEAD 与最近 3 条提交只读汇报 (second run)",
+      "status_at_timeout": "planned",
+      "nodes": [],
+      "observed": "manager created the main task; leader never decomposed it"
+    }
+  ],
+  "worker_events": {
+    "repo-analyst": [
+      "08:29:59Z inference.failed :: refusing to replace unmarked skill directory: /root/agentteams-fs/agents/repo-analyst/runtime/dsh-skills",
+      "08:31:57Z tool.begin mcp__teamharness__task -> 08:31:59Z tool.end completed",
+      "08:32:00Z inference.end",
+      "08:38:33Z..08:39:24Z second run, 12 bash/read/write calls, final mcp__teamharness__task completed, inference.end"
+    ],
+    "dev-lead": [
+      "08:32:01Z turn.failed :: Message is not admitted for normal inference or tools (layer=agent_turn, code=UNKNOWN)",
+      "08:32:16Z tool.end Error: unknown tool \"bash\" followed by the same turn.failed",
+      "08:36:25Z restarted via agt worker sleep + wake; runtime.ready at 08:36:27Z",
+      "08:39:46Z / 08:40:44Z inference cycles calling mcp__teamharness__task; no node transition"
+    ]
+  },
+  "chip_deep_evidence": {
+    "repo": "D:\\MyWorkspace\\chip-deep",
+    "head": "289208196f7c32413c20283eb5467902347ac689",
+    "branch": "ai/task-0003-path-authority",
+    "status_short": "",
+    "read_only_respected": true,
+    "note": "HEAD and branch unchanged after the run; working tree clean"
+  },
+  "acceptance": {
+    "task_created_by_manager": true,
+    "dag_created_by_leader": true,
+    "worker_executed_real_commands": true,
+    "no_writes_to_business_repo": true,
+    "exec_node_closed": false,
+    "verify_node_executed": false,
+    "loop_completed": false
+  },
+  "defects": [
+    "dispatch to a Sleeping worker does not start its container (manual `agt worker wake` required)",
+    "concurrent inference on a waking worker hits the prepare-skills directory race (refusing to replace unmarked skill directory)",
+    "leader session recovery fails with 'Message is not admitted for normal inference or tools' and unknown tool 'bash'",
+    "execution nodes stay 'assigned' after the worker finishes; DAG downstream never triggers",
+    "matrix admin login is rate limited (HTTP 429) after repeated diagnostics"
+  ],
+  "workaround_used": "scripts/smoke_task.py --apply --prewake (wakes all workers first, then sends the request)"
+}
