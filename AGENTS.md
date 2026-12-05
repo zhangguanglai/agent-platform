@@ -41,7 +41,7 @@ AgentPlatform（配置面）
 
 ## 当前状态
 
-见 `HANDOFF.md`。先读它，再开始工作。
+见 `HANDOFF.md`。先读它，再开始工作。需要全局视角时读 `docs/architecture.md`（一条任务从上到下的完整路径与已知断点）。
 
 ## 验证
 
