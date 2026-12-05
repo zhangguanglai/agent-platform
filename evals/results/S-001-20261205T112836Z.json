@@ -1,0 +1,12 @@
+{
+  "task_id": "task-5d69692cc68ff3edd9445e25fdd7057a",
+  "team": "chipdeep-squad",
+  "leader": "dev-lead",
+  "status": "planned",
+  "verdict": "timeout",
+  "nodes": [],
+  "wakes": [],
+  "worker_errors": {},
+  "started_at": "2026-12-05T11:25:11.095751+00:00",
+  "finished_at": "2026-12-05T11:28:36.805468+00:00"
+}

@@ -31,6 +31,8 @@ docker exec agentteams-controller sh -c "agt get workers -o json" | Out-File -En
 | `skillWarnings` 非空 | 技能目录缺该技能 | 上传技能后重新 apply |
 | Trace 有模型调用但无工具调用 | DSH 权限模式/frozen 限制 | 查 `DSH_PERMISSION_MODE` 与任务是否越界 |
 | 任务卡在同一节点超过 1 天 | 缺输入或模型反复失败 | Leader 标 `blocked`，人类补输入；不要盲目重跑 |
+| 主任务一直 `planned`、`roomId=null`、handoff `queued` | handoff 到了 Leader 房间但 runtime 没消费 | `python scripts/closure_watch.py` 看 `undelivered`；确认 Leader 是否在跑别的房间；必要时 `sleep`→`wake` 后重发请求，别只重启 |
+| 房间里有 `请接收这项需求…` 但 Leader 无任何事件 | Leader 的 Matrix 同步没把消息交给推理 | 同上；这类失败 controller 无日志可查，先靠 closure_watch 发现 |
 | GitHub MCP 401/403 | 令牌/路由/App 权限不足 | 网关侧先测 MCP，再查 App 安装范围 |
 | PR 建了但推不上去 | bot 无 `ai/**` 写权限 | 查分支保护与 App 权限 |
 | 测试 `skip` 变多 | 无 `data/*.db` 或 token | 属预期；核对是否把"预期 skip"当成了通过 |
