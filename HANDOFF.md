@@ -723,6 +723,11 @@ P2 的当前入口是“S-001 闭环不通过”（见 §7 P2.2 与 §6.1 第 7�
 
 ```text
 D:\MyWorkspace\agent-platform\
+  docs\architecture.md                        # 从上到下的架构总览（任务路径/断点/速查）
+  docs\upstream-issues\                       # 上游缺陷草稿（agentteams-01..03、dsh-01..02）
+  docs\adr\0001-four-plane-architecture.md
+  docs\adr\0002-upstream-defect-handling.md
+  observability\tracing\                      # 本机 Langfuse v3 栈（compose + README，.env 不入库）
   versions\platform.lock.yaml                 # 4 镜像 digest
   profiles\chip-deep\profile.yaml
   profiles\chip-deep\team.yaml
