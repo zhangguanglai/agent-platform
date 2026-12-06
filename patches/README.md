@@ -22,22 +22,36 @@
 | `0001-matrix-bridge-abandon-verify-mode.patch` | `opt/agentteams/scripts/matrix_bridge.py` | `recover_message` 对 claim 返回的 `verify` 模式静默 return，事件永久占住房间派发位 | `agentteams-harness-deepseek:v1.2.9-p5` | 2027-03-06 |
 | `0002-matrix-bridge-skip-stale-executions.patch` | 同上 | 容器重建后上一代进程的 execution claim 报 `worker runtime state changed`，本 boot 内跳过 | 同上 | 2027-03-06 |
 | `0003-matrix-bridge-abandon-poisoned-messages.patch` | 同上 | checkpoint 不承认的消息（`not admitted` / `work requires delivery or verification`）就地放弃 | 同上 | 2027-03-06 |
-| `0004-matrix-bridge-skip-terminal-and-dispatch-newest.patch` | 同上 | claim 报 `message execution is terminal` 时同样跳过；且同一房间按 `origin_server_ts` **从新到旧**取用，新消息不再排在陈旧条目后面 | `agentteams-harness-deepseek:v1.2.9-p6` | 2027-03-06 |
+| `0004-matrix-bridge-skip-terminal-and-dispatch-newest.patch` | 同上 | claim 报 `message execution is terminal` 时同样跳过；且同一房间按 `origin_server_ts` **从新到旧**取用，新消息不再排在陈旧条目后面 | `v1.2.9-p6` | 2027-03-06 |
+| `0008-matrix-bridge-deliver-reply-when-fenced.patch` | 同上 | 回合里用过工具后，controller 把 execution 标成 `needs_verification`，`message_save_reply`/`message_current` 被拒；此时把回复正文直接投进房间再取消该 execution，答案不丢、队列继续前进 | `v1.2.9-p18` | 2027-03-06 |
+| `0009-matrix-bridge-trace-interruptions.patch` | 同上 | 给 `inference.interrupted` 事件补 `trace` 字段（最后 1500 字符栈），便于定位下一次上游拒绝 | `v1.2.9-p18` | 2027-03-06 |
+| `0010-matrix-bridge-recover-fenced-session.patch` | 同上 | `sessions.load()` 对上一轮被围栏的会话直接 409，整条新消息被挡在门外；改为丢缓存、用新会话继续这一轮 | `v1.2.9-p18` | 2027-03-06 |
+| `0011-matrix-bridge-keep-delivered-reply.patch` | 同上 | 回复已投递后，末尾的 `sessions.load()` 再抛 409 会把成功的回合改判失败；改为记 `matrix.session_cache_fenced` 后正常返回 | `v1.2.9-p18` | 2027-03-06 |
+| `0012-matrix-bridge-clear-foreign-executions.patch` | 同上 | 容器重建后，上一代进程创建的 pending 操作既不能 claim 也不能投递（`worker runtime state changed`）；启动时按 `process_id` 取消这些外来操作，之后新消息才能正常进出 | `v1.2.9-p20` | 2027-03-06 |
 
-四片补丁按文件名顺序叠加（`scripts/build_patched_image.py` 负责：取上游文件 → 逐片 `git apply`
+九片补丁按文件名顺序叠加（`scripts/build_patched_image.py` 负责：取上游文件 → 逐片 `git apply`
 → 语法校验 → 断言标记存在 → `docker build`）。锁文件里 `spec.patches` 记录补丁与 `sha256`，
 `spec.worker.images.worker` 记录合成后的镜像 digest。
 
-状态：**已闭环（2026-12-06，全部 5 个 Worker 跑 p6）**。四片补丁解决了两件事：
+状态：**任务轨闭环 + 重启自愈（2026-12-06，全部 5 个 Worker 跑 p20）**。
 
-1. 房间不再被同一条陈旧事件永久占住（0001–0003）；
-2. 即使 `pending` 里仍躺着 10 条终态/待验证条目，**新消息也能在第一轮就被派发**（0004 的“最新优先”）——
-   实测：`pending=11` 时向 dev-lead 个人房间发一条消息，40 秒内
-   `inference.begin → tool → inference.end`，房间回复 `pong`。
+- 任务轨：`python scripts/smoke_task.py --apply` 一条命令从派发跑到 `main=completed`（见 HANDOFF 第 27 条）。
+- 对话轨：向 Leader 或个人房间直接发消息，**即使这一轮用了工具**（`tool.begin`/`tool.end`）也能回复。
+  实测（dev-lead，`pending` 非空）：`13:01:05 tool.end → 13:01:07 inference.end → 房间收到 "pong10 Sun Dec 6 13:01:05 UTC 2026"`；
+  唯一剩余噪音是 0004 路径上的一条 `matrix.failed "worker runtime state changed"`（陈旧 execution，不影响本轮）。
+- 0008/0010/0011 三片是「围栏兜底」：上游把 execution 标成 `needs_verification` 后，本桥不再把消息判死，
+  而是完成交付并结束该 execution。代价是该 execution 的执行回执不入库（对话场景不需要回执）。
 
-因此 **p6 之后不再需要 `release_stale_pending.py` 作为常规步骤**（清队列现在只是“降噪”的运维选项，
-不是派发的前提）。控制器仍把终态条目留在 `pending`，这是上游缺陷（`docs/upstream-issues/agentteams-04-*.md`）；
+因此 **p18 之后不再需要 `release_stale_pending.py` 作为常规步骤**（清队列只是“降噪”的运维选项）。
+控制器仍把终态条目留在 `pending`，这是上游缺陷（`docs/upstream-issues/agentteams-04-*.md`）；
 0004 的代价是极端情况下更旧的条目可能长期让位给新消息（见 `runbooks/incident.md` §9 的“饿死”说明）。
+
+0012 之后的新事实（p20，2026-12-06 22:40）：
+- `python scripts/smoke_task.py --apply --timeout 600 --poll 15` 一条命令跑完（`[seed] RESULT OK: seeded 6 sandbox(es)`），
+  主任务 `task-…` 22:40:25 `main=completed`，证据 `evals/results/S-001-20261206T144025Z.json`（`real git evidence present`）。
+- 重启/重建 Worker 后不再需要人工清队列：启动时自动取消「上一代进程」的 pending 操作
+  （`matrix.foreign_execution_cancelled`），新消息随即正常派发；
+  但 controller 侧已无 event 文件的「幽灵 pending」会打 `Worker Matrix input not found`，只能靠重建 Worker 或等其自然淘汰。
 
 ## 判定标准：什么时候才允许打补丁
 

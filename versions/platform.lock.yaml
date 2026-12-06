@@ -9,7 +9,7 @@ apiVersion: agentplatform.io/v1
 kind: PlatformLock
 metadata:
   name: platform
-  revision: 2026.12.06.1
+  revision: 2026.12.06.2
   updatedAt: "2026-12-06"
   updatedBy: lead
 spec:
@@ -30,6 +30,36 @@ spec:
       target: opt/agentteams/scripts/matrix_bridge.py
       sha256: 89dba8563e618e7f0390ca947e36d61cf684f651dd891e87252e9986af2690be
       reason: checkpoint 不承认的消息（未验证 operation / 未投递结果）就地放弃，避免反复空转
+      expiresAt: "2027-03-06"
+    - id: 0004-matrix-bridge-skip-terminal-and-dispatch-newest
+      target: opt/agentteams/scripts/matrix_bridge.py
+      sha256: 6d1b56d05079536525c88eaba39814cd508965cdce9ab9c81310f79177d8bfc9
+      reason: claim 报 message execution is terminal 时跳过；同一房间按 origin_server_ts 从新到旧取用
+      expiresAt: "2027-03-06"
+    - id: 0008-matrix-bridge-deliver-reply-when-fenced
+      target: opt/agentteams/scripts/matrix_bridge.py
+      sha256: 29adaebef41bd701389fb9c8b75215c56942f719fe12a8a89a72d661dc370c57
+      reason: 回合用过工具后被标 needs_verification，消息投递被拒；把回复正文先投进房间再取消该 execution
+      expiresAt: "2027-03-06"
+    - id: 0009-matrix-bridge-trace-interruptions
+      target: opt/agentteams/scripts/matrix_bridge.py
+      sha256: e5516c5ed93134734640dc387a7a0de26e8ae07caeaa12168efba40f63473835
+      reason: 给 inference.interrupted 补 trace 字段（最后 1500 字符栈），便于定位上游拒绝
+      expiresAt: "2027-03-06"
+    - id: 0010-matrix-bridge-recover-fenced-session
+      target: opt/agentteams/scripts/matrix_bridge.py
+      sha256: 8454ac587e489c97e33502a43c4c7ccf5c7be4a850f1e210c34c4c85c7d99837
+      reason: sessions.load() 对被围栏会话直接 409，丢缓存、用新会话继续这一轮
+      expiresAt: "2027-03-06"
+    - id: 0011-matrix-bridge-keep-delivered-reply
+      target: opt/agentteams/scripts/matrix_bridge.py
+      sha256: 9ab8d88d598e413f935c76a0f67611287f8e4ca8cd96f1b2363fbba8478b4703
+      reason: 回复已投递后末尾 sessions.load() 再抛 409 不再改判失败
+      expiresAt: "2027-03-06"
+    - id: 0012-matrix-bridge-clear-foreign-executions
+      target: opt/agentteams/scripts/matrix_bridge.py
+      sha256: cfb5ce2a2201424e7656d15a48f00ef6b99b043fcb9809123ac41ece7b9ef7cc
+      reason: 重启后上一代进程创建的 execution 无法投递/认领，启动时按 process_id 取消这些外来的 pending 操作
       expiresAt: "2027-03-06"
 
   # 四层契约：业务仓与 AgentTeams 资源的 apiVersion 定义
@@ -71,7 +101,7 @@ spec:
     runtime: deepseek-harness
     dshPackage: "@deepseek-ai/dsh@0.1.1-rc.2"
     images:
-      worker: higress-registry.cn-hangzhou.cr.aliyuncs.com/agentteams/agentteams-harness-deepseek:v1.2.9-p5@sha256:f24cc13083c0cde1789936fb4f619195c1ac6e0c7f05ffa9abd0b14e99c4bb23
+      worker: higress-registry.cn-hangzhou.cr.aliyuncs.com/agentteams/agentteams-harness-deepseek:v1.2.9-p20@sha256:3cc50f2706e536e506329b4c27707ec8aaea8c9415f84efec400f96eb54c4282
     env:
       AGENTTEAMS_MODEL_MAX_TOKENS: "16384"
       AGENTTEAMS_DSH_TASK_TIMEOUT_SECONDS: "3600"

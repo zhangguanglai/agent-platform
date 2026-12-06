@@ -70,13 +70,20 @@ def extract_base(report: Report, base: str, out: Path) -> bool:
         report.fail(f"read {TARGET_PATH} from {base}: {text_of(res.stderr).strip()[:200]}")
         return False
     content = text_of(res.stdout)
-    out.write_text(content, encoding="utf-8")
+    # Guard against Windows text mode translating line endings a second time.
+    out.write_text(content.replace("\r\n", "\n"), encoding="utf-8", newline="\n")
     report.ok(f"base file {len(content)} bytes from {base}")
     return True
 
 
+SELECTED: list[str] = []
+
+
 def patches() -> list[Path]:
-    return sorted(PATCH_DIR.glob("*.patch"))
+    found = sorted(PATCH_DIR.glob("*.patch"))
+    if SELECTED:
+        found = [item for item in found if any(item.name == name or item.name.startswith(name) for name in SELECTED)]
+    return found
 
 
 def apply_patch(report: Report, orig: Path, patched: Path) -> bool:
@@ -84,7 +91,8 @@ def apply_patch(report: Report, orig: Path, patched: Path) -> bool:
     force_rmtree(work)
     target = work / TARGET_PATH
     target.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(orig, target)
+    # The upstream file uses CRLF; normalize so the patch context and the built file agree.
+    target.write_text(orig.read_text(encoding="utf-8").replace("\r\n", "\n"), encoding="utf-8")
     for cmd in (["git", "init", "-q"], ["git", "add", "-A"],
                 ["git", "-c", "user.email=a@b", "-c", "user.name=a", "commit", "-q", "-m", "base"]):
         run(cmd, cwd=str(work))
@@ -120,8 +128,11 @@ def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--base", default=DEFAULT_BASE)
     ap.add_argument("--tag", default=DEFAULT_TAG)
+    ap.add_argument("--patch", action="append", default=[],
+                    help="只应用这些补丁（文件名或前缀，可重复）；默认全部")
     ap.add_argument("--check", action="store_true", help="只校验补丁与语法，不构建镜像")
     args = ap.parse_args(argv)
+    SELECTED[:] = args.patch
 
     report = Report()
     CONTEXT.mkdir(parents=True, exist_ok=True)

@@ -253,3 +253,26 @@ inference.begin  room_id=!9gA0L4XM…   →   inference.end exit_code=0
 
 
 
+
+
+## 11. 重启后回复投递失败 / 幽灵 pending（2026-12-06，p20 起自愈）
+
+**症状**：重建或重启 Worker 之后，Leader 能认领新消息、也能建 DAG，但
+① 对个人房间/任务房间的回复投不出去；② 节点完成通知丢失，主任务停在 `in_progress`。
+日志里是 `matrix.failed {"message": "worker runtime state changed"}`。
+
+**根因**：容器重建换了进程身份，controller 侧仍保留上一代进程创建的 `pending` 操作。
+认领被补丁 0004 兜住（跳过），但「投递/完成」没有兜底，事件反复失败并继续占住房派发位。
+
+**处置（p20 之后通常自动完成）**
+1. 升级/重建后确认镜像：`docker inspect agentteams-worker-<name> --format '{{.Config.Image}}'`；
+2. 看启动日志是否有 `matrix.foreign_executions_cleared` 与若干
+   `matrix.foreign_execution_cancelled`（补丁 0012 的自动清理）；
+3. 若仍看到 `matrix.foreign_execution_cancel_failed "Worker Matrix input not found"`：
+   这些是 controller 侧已经没有事件文件的「幽灵 pending」，API 删不掉，只能
+   - 等它自然淘汰，或
+   - 重建这个 Worker（`agt delete worker` + `agt apply -f build/<app>/agentteams.yaml`，会换新的账号态）；
+4. 任务轨自检：`python scripts/closure_watch.py --min-age 5`；对话轨自检：给该 Worker 个人房间发一条
+   `probe: reply pong only`，看是否在 2 分钟内回复。
+
+**不要做**：直接 `docker restart`/`docker start` Worker（会绕过 controller，触发 `HTTP 401` 死循环）。

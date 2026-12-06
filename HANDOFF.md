@@ -676,7 +676,46 @@ python scripts/smoke.py
       （`task-80c11900…`、`task-76841afe…`），只能取消——本仓改动应当在宿主执行。
       两个 issue 已改打 `agent:local`，backlog 状态回 `queued`。
 
-以上第 7–28 条的处置原则见 `docs/adr/0002-upstream-defect-handling.md`：默认停在 L1（配置绕行），
+29. **对话轨闭环：个人房间消息在用过工具之后也能回复（2026-12-06 21:00，p18）**
+    - 症状：向 Leader/Worker 个人房间发消息，回合里只要调用过工具（`tool.begin`/`tool.end`），
+      就会 `inference.end` 之后紧跟 `inference.interrupted "work requires delivery or verification, or is terminal"`，
+      用户收不到答案；纯文本回合则正常。
+    - 根因链（补丁 0009 的 `trace` 字段定位）：回合用工具后 controller 把 execution 标成 `needs_verification`；
+      于是 ① `message_save_reply` 被拒，② 下一次 `sessions.load()` 直接 409，③ 回复已投递后末尾的
+      `sessions.load()` 又把成功回合改判失败。
+    - 修法（三片，均在同一文件）：`0008` 围栏时把回复正文直接投进房间再取消该 execution；
+      `0010` 会话缓存被围栏时丢缓存用新会话继续；`0011` 缓存回写失败不再改判已投递的回合。
+    - 实测（dev-lead，`pending` 非空，工具回合）：`13:01:05 tool.end → 13:01:07 inference.end →
+      13:01:08 matrix.session_cache_fenced → 房间收到 "pong10 Sun Dec 6 13:01:05 UTC 2026"`。
+    - 5 个 Worker 全部 `agt update worker --image …:v1.2.9-p18` + `wake`，均 `Running`、无 `skillWarnings`；
+      `versions/platform.lock.yaml` 的 `spec.worker.images.worker` 已锁 p18 digest
+      `sha256:cf84c52c582c4e07066446f4a15a5f0625d943be05abde3fbe7c926583069b2d`。
+    - 已知残余：陈旧 execution 仍会周期性打出 `matrix.failed "worker runtime state changed"`（0004 路径，
+      不影响本轮），以及被兜底的回合不在控制面留执行回执（对话场景不需要回执）。
+    - 补丁清单与到期日：`patches/README.md`（0001–0004 + 0008–0011 共八片，2027-03-06 到期）。
+
+30. **重启后回复投递失败：补丁 0012 让桥在启动时自愈（2026-12-06 22:40，p20）**
+    - 症状：重建/重启 Worker 后，Leader 能认领新消息、也能建 DAG，但回复与节点完成通知都投不出去，
+      日志是 `matrix.failed "worker runtime state changed"`；主任务因此停在 `in_progress`，只能人工 cancel。
+    - 根因：容器重建换了进程身份，controller 侧仍留着上一代进程创建的 `pending` 操作；
+      认领被 0004 兜住（跳过），但「投递/完成」没有兜底，事件反复失败并占住房派发位。
+    - 处置（0006 的教训：不要在 Windows 上直接改 YAML/补丁文件）：
+      1. `docker run --rm --entrypoint cat <上游镜像> /opt/agentteams/scripts/matrix_bridge.py` 取基线（注意是 CRLF，
+         PowerShell `>` 会写 UTF-16）；
+      2. 打 `patches/0012-matrix-bridge-clear-foreign-executions.patch`（66 行），新增 `clear_foreign_executions()`
+         并在 `matrix.start()` 之后调用，按 `identity.process_id != 当前进程` 取消外来 pending；
+      3. `python scripts/build_patched_image.py --patch 0012...` 构建 `v1.2.9-p20`
+         （`IMAGE_ID sha256:3cc50f2706e536e506329b4c27707ec8aaea8c9415f84efec400f96eb54c4282`）；
+      4. 5 个 Worker 全部 `agt update worker --image …:v1.2.9-p20` + `wake`，均 `Running`、`grep -c clear_foreign_executions` = 2。
+    - 实测：dev-lead 启动时 7 条 `matrix.foreign_execution_cancel_failed "Worker Matrix input not found"`
+      （幽灵 pending，事件文件已不在 controller），随后 `inference.begin → inference.end` 正常；
+      `task-80423d6184961fa09d6c0cc325ec2308` 在 p20 上线后**自行收口为 completed**（此前一直 in_progress）。
+    - 新跑 S-001：22:35:42 起 → 22:40:25 `main=completed`，`RESULT OK: task completed … real git evidence present`；
+      证据 `evals/results/S-001-20261206T144025Z.json`。
+    - 仍未闭环的只剩「重启后第一轮对话回复」：投递仍报 `worker runtime state changed`，
+      需要重建该 Worker（干净账号态）或等幽灵 pending 自然淘汰；任务轨不受影响。
+
+以上第 7–30 条的处置原则见 `docs/adr/0002-upstream-defect-handling.md`：默认停在 L1（配置绕行），
 L2（补丁）只给 `prepare-skills` 竞态与「跳过分支加一行 trace」留了口子。上游 issue 草稿现有 5 份
 （新增 `agentteams-03-ingested-inputs-never-dispatched.md`），均**尚未提交**，在 `docs/upstream-issues/`
 （清单见该目录 README）；提交后要把 issue 链接补回本表第 7–10 条。

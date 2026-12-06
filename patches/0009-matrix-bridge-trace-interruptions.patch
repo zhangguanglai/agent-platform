@@ -1,0 +1,15 @@
+diff --git a/opt/agentteams/scripts/matrix_bridge.py b/opt/agentteams/scripts/matrix_bridge.py
+index 4afd108..22363dc 100644
+--- a/opt/agentteams/scripts/matrix_bridge.py
++++ b/opt/agentteams/scripts/matrix_bridge.py
+@@ -1339,7 +1339,9 @@ def run_managed_worker(client, worker, runtime_path, workspace, timeout, own, st
+                 target(*args)
+             except Exception as error:
+                 text = str(error)[:1024]
+-                trace_event("inference.interrupted", room_id=room, error=text)
++                import traceback as _traceback
++                trace_event("inference.interrupted", room_id=room, error=text,
++                            trace=_traceback.format_exc()[-1500:])
+                 # checkpoint 不承认这条消息（上一代 run 留下未验证的 operation 或
+                 # 未投递的结果）时，反复重派只会空转。就地取消这次 execution，
+                 # 让房间继续处理后续消息；需要重做的内容由人工或上游重新投递。
