@@ -41,6 +41,7 @@ docker exec agentteams-controller sh -c "agt get workers -o json" | Out-File -En
 | Worker 一启动就 `refusing to replace unmarked skill directory` | 同一秒两次推理，skill 目录被并发删除重建 | `sleep`→`wake` 重试一次；禁止 wake 后立刻重发消息，串行化 |
 | Leader 报 `Message is not admitted for normal inference or tools` | DSH 会话恢复时工具集不一致 | 不要重发原消息；`agt worker sleep` → `wake`，让它重读任务 |
 | 节点已执行完但状态不动、下游不触发 | 任务状态回写丢失（上游） | 记录 exec id 与日志时间，人工推进节点；按 ADR-0002 走上游 |
+| 节点提交 `BLOCKED`：报告说仓库不存在 / `No module named pytest` / `github.com:443` 超时 | Worker 容器里没有业务仓 / 无出网 / 工具链缺失 | 见 §6「任务 BLOCKED 先查环境三连」；**不要重试节点**，结果一样 |
 
 > 上表后四行是 2026-12-05 S-001 实跑新增。处置原则见 `docs/adr/0002-upstream-defect-handling.md`
 > （L0 观测 → L1 配置绕行 → L2 补丁 → L3 上游；默认停在 L1）。
@@ -71,3 +72,64 @@ docker stop agentteams-worker-python-dev
 - 不要在生产 Worker 里手工改代码（会被下一次 reconcile 覆盖）。
 - 不要用 `:latest` 重启来"修"镜像问题。
 - 不要吞异常：`except Exception: pass` 正是本平台要消除的东西。
+
+## 6. 任务 BLOCKED 先查环境三连
+
+**判据**：节点状态 `submitted` 且候选为 `BLOCKED`，报告里出现「不存在 / MISSING」「`No module named`」「`socket.timeout`」「未挂载」这类词。
+
+这类 BLOCKED **不是 Agent 失败**，是执行环境缺东西。重试节点只会得到同样的报告，所以先做三连检查，再决定收口。
+
+```powershell
+# 1) 业务仓挂载：除了 overlay 与 /run/secrets，应该能看到业务仓
+docker exec agentteams-worker-repo-analyst sh -c "ls -la /workspace 2>/dev/null; awk '{print \$5, \$9}' /proc/self/mountinfo | grep -v -E '^/(proc|sys|dev)'"
+
+# 2) 出网：能连上 github:443 才能 clone、装包
+docker exec agentteams-worker-repo-analyst sh -c "python -c \"import socket; socket.create_connection(('github.com',443),5); print('egress ok')\""
+
+# 3) 工具链：验收命令要求的解释器与包是否真的存在
+docker exec agentteams-worker-repo-analyst sh -c "python --version; git --version; python -m pytest --version" 2>&1
+```
+
+三连结果的处置：
+
+| 结果 | 说明 | 处置 |
+|:--|:--|:--|
+| 只有 overlay，没有宿主路径 | 业务仓没挂进容器 | 由人类定方案（bind-mount 只读副本 vs 容器内 clone）；**不要**在 Worker 里手写代码绕过 |
+| `egress ok` 打不出来 | 容器无外网 | 同上，需要平台级 egress 或内部镜像源 |
+| `No module named pytest` | 工具链缺包 | 只读任务可退回 `python -m unittest`；验收要求 pytest 时必须先装 |
+| 三连都正常但仍 BLOCKED | 是真问题 | 按 §2 查节点日志与 exec id |
+
+**收口方式（以 Leader 身份，在 `agentteams-worker-dev-lead` 容器内执行）**：
+
+```powershell
+# BLOCKED 候选不能用 accept（会 409: non-success candidate cannot be accepted as completed）
+docker exec agentteams-worker-dev-lead agt task reject <exec-task-id> --team chipdeep-squad `
+  --submission <submission-id> --note "环境阻塞确认：<三连结论>"
+
+# 再取消主任务，避免它永远停在 in_progress
+docker exec agentteams-controller agt task cancel <main-task-id> --team chipdeep-squad `
+  --reason "环境阻塞收口：<三连结论>"
+```
+
+收口时把三连的真实输出贴进 note，这样下一个人不用重跑。
+
+## 7. Leader 卡住时的应急：以 Leader 身份提交 DAG
+
+当 Leader 因 §2 的会话问题收不到主任务、但节点已经规划好时，可以**代替 Leader** 把 DAG 提交进去（这只是恢复手段，不是常规路径）。
+
+前置：节点 JSON 必须是**无 BOM** 的 UTF-8，schema 为
+`[{id, title, assignedTo, spec, dependsOn}]`（`required: id/assignedTo/spec/dependsOn`）。
+
+```powershell
+docker cp .tmp\task-nodes.json agentteams-worker-dev-lead:/tmp/task-nodes.json
+docker exec agentteams-worker-dev-lead agt task plan <main-task-id> --file /tmp/task-nodes.json `
+  --overview "<一句话说明>" --team chipdeep-squad
+```
+
+坑：
+
+- 在 controller 容器里跑会 403 `assigned Team Leader required` —— 必须在 Leader 容器内。
+- `Set-Content` 写出来的 JSON 带 BOM，服务端报 `plan must be valid JSON no larger than 1 MiB`；用写文件工具或 `Out-File -Encoding utf8NoBOM`。
+- `--json` 内联容易在 PowerShell 里被引号吃掉，优先用 `--file`。
+- 提交成功后任务房间会立刻建出来，`assignments` 里能看到接收者；这一步只解决「DAG 没提交」，不解决「Worker 环境缺东西」。
+

@@ -473,7 +473,27 @@ python scripts/smoke.py
       一次性看清是哪个分支；②按现状提上游 issue，把“可观测性缺失”本身作为需求提给 AgentTeams。
       **不建议**在没有 trace 的情况下盲改派发逻辑。
 
-以上第 7–15 条的处置原则见 `docs/adr/0002-upstream-defect-handling.md`：默认停在 L1（配置绕行），
+16. **任务建了但 Worker 提交 BLOCKED：先查环境三连**（2026-12-06 00:00–00:30）
+    - TASK-0004 实测：主任务 `task-2d17cca95ea570770cf6fbf93fc10d18`，Leader 仍收不到 handoff
+      （与第 14/15 条同因）；以 Leader 身份 `agt task plan` 补交 DAG 后，任务房间
+      `!6ZXJVe5EOZDTpot2v6:matrix-local.agentteams.io:18080` 立刻建出，`repo-analyst` 真实执行 23 次
+      工具调用（`inference.begin` 22:41:07 → `inference.end` 22:43:37）并提交 **BLOCKED**；
+    - 报告内容（节选）：运行时内不存在 chip-deep 仓库（`D:/MyWorkspace/chip-deep` 与
+      `/mnt/d`、`/d`、`/workspace`、`/root` 全 MISSING；全盘无 `test_path_authority.py`、无任何 `.git`）；
+      `python 3.11.2`、`git 2.39.5` 可用；**pytest 缺失**（`python -m pytest --version` → `No module named pytest`）；
+      `socket.create_connection(('github.com',443))` 超时；未写任何文件；
+    - 结论：这三条是**执行环境**问题（挂载 / egress / 工具链），与派发链路无关。
+      **任务房间里的派发是通的**，坏的只是“个人房间里的普通消息”那条路径（第 15 条）；
+    - 收口坑：`agt task accept` 不能用于 BLOCKED 候选（`409 non-success candidate cannot be accepted as
+      completed`）；正确做法是以 Leader 身份 `agt task reject <exec> --submission <id> --note "环境阻塞确认…"`，
+      再由 admin `agt task cancel <main> --reason "…"`。TASK-0004 现已 `cancelled`，`inspect` 保持 `blocked`，
+      `implement`/`verify` 置 `cancelled`；证据在 `evals/results/TASK-0004-inspect-blocked.json`；
+    - 文档：`runbooks/incident.md` 新增 §6「任务 BLOCKED 先查环境三连」与 §7「Leader 卡住时以 Leader 身份
+      提交 DAG 的应急路径」（含无 BOM、须在 Leader 容器内执行、schema 要求），§2 症状表加一行；
+    - 待人类决策：业务仓如何进入容器 —— bind-mount 只读副本（快、无 egress 要求、但任务只能产出 patch
+      交回宿主应用）vs 容器内 clone + 出网（更接近 CI/PR，但需先解决 egress 与凭据）。
+
+以上第 7–16 条的处置原则见 `docs/adr/0002-upstream-defect-handling.md`：默认停在 L1（配置绕行），
 L2（补丁）只给 `prepare-skills` 竞态与「跳过分支加一行 trace」留了口子。上游 issue 草稿现有 5 份
 （新增 `agentteams-03-ingested-inputs-never-dispatched.md`），均**尚未提交**，在 `docs/upstream-issues/`
 （清单见该目录 README）；提交后要把 issue 链接补回本表第 7–10 条。
