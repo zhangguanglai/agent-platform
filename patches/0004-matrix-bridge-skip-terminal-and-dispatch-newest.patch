@@ -1,0 +1,29 @@
+﻿diff --git a/opt/agentteams/scripts/matrix_bridge.py b/opt/agentteams/scripts/matrix_bridge.py
+index fbb1b1a..3fc04eb 100644
+--- a/opt/agentteams/scripts/matrix_bridge.py
++++ b/opt/agentteams/scripts/matrix_bridge.py
+@@ -875,11 +875,12 @@ def recover_message(client, matrix, sessions, source, own, agents, worker, works
+     try:
+         claim = matrix.message_claim(key)
+     except RecoveryConflict as error:
+-        if "runtime state changed" not in str(error):
++        message = str(error)
++        if "runtime state changed" not in message and "terminal" not in message:
+             raise
+         STALE_EXECUTIONS.add(key)
+         trace_event("matrix.stale_execution_skipped", room_id=source["room_id"],
+-                    event_id=source["event_id"])
++                    event_id=source["event_id"], reason=message[:200])
+         return
+     mode, identity = claim["recovery"], claim["identity"]
+     if mode == "deliver":
+@@ -1367,7 +1368,8 @@ def run_managed_worker(client, worker, runtime_path, workspace, timeout, own, st
+                                 "coordination-task:" + task["task_id"] + ":") for source in notifications))):
+                         continue
+                     start_room(room, run_task, tasks, entry, notifications)
+-                for source in sources:
++                ordered = sorted(sources, key=lambda row: ((row.get("input") or {}).get("origin_server_ts") or 0), reverse=True)
++                for source in ordered:
+                     if stop.is_set():
+                         break
+                     room = source["room_id"]

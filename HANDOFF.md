@@ -590,7 +590,56 @@ python scripts/smoke.py
     - 回滚：`agt update worker --name dev-lead --image …/agentteams-harness-deepseek:v1.2.9`。
     - 到期日：2027-03-06（见 `versions/platform.lock.yaml` 的 `spec.patches`）。
 
-以上第 7–21 条的处置原则见 `docs/adr/0002-upstream-defect-handling.md`：默认停在 L1（配置绕行），
+23. **⑤ 已闭环（2026-12-06）：p6 补丁（0004 最新优先），全部 5 个 Worker 已灰度**
+    - 状态模型（读文件确认）：输入落在 `runtime/matrix/state.json` 的 `pending`，每条事件在
+      `runtime/matrix/events/<key>.json` 里带 `execution.state`（`active` / `needs_verification` /
+      `cancelled` / `completed`）。控制器只有读接口，**没有 reclaim/delete**。
+    - 关键发现：`cancelled` 的 execution 会**留在 pending**，`message_claim` 对终态直接报
+      `message execution is terminal` → 主循环每轮都先撞上同一批陈旧条目；清队列只是临时窗口，
+      `wake` 后旧条目会随 room 状态同步回填（实测清 0 后很快回到 10 条）。
+    - 处置分两层：`scripts/release_stale_pending.py`（`sleep` → 备份 → `pending=[]` → `wake`，约 40 秒，
+      现在只作为降噪选项）＋ **p6 补丁 0004**：claim 报 `terminal` 也记入 `STALE_EXECUTIONS` 跳过，
+      并按 `origin_server_ts` 从新到旧派发同一房间的输入。
+    - 实测（p6，pending=11 未清理）：manager → dev-lead 个人房间一条消息，40 秒内
+      `runtime.ready → inference.begin → tool → inference.end`，房间回复 `pong`；随后 5 个 Worker
+      全部 `agt update worker --image …:v1.2.9-p6` + `wake`，均 `Running`、无 `skillWarnings`。
+    - 灰度前的对照：同一路径 `handoff=queued`、`roomId=null`、Leader 零事件；清队列窗口内曾跑出完整
+      S-001（Manager 建任务 → Leader 自己建 DAG → 两节点 completed → 主任务 `completed`，证据
+      `evals/results/S-001-20261206T073213Z.json`）。
+    - 代价：最新优先可能让更旧的条目在消息密集时长期让位（饿死）；对“发一条等回复”的运维场景可接受，
+      顺序敏感的事务要在消息里带序号、避免并发灌入。
+    - 操作手册：`runbooks/incident.md` §9 / §9.1；镜像与补丁清单：`patches/README.md`。
+
+24. **S-001 在 p6 上仍差最后一步：节点提交了 BLOCKED，因为任务沙箱里看不到仓库（2026-12-06 16:00 起，17:05 修正结论）**
+    - 环境：5 个 Worker 全部 p6，pending 未清理（dev-lead 11 条）。
+    - 前半段已恢复：Manager 建 `task-2f96c8fb1e25fe721de10a0bb770eed7` → Leader 自己建 DAG
+      （`collect` → repo-analyst、`verify` → verifier）→ 任务房间 → collect `in_progress`；
+      派发侧已验证（探测消息 40 秒内回复 `pong`）。
+    - **修正**：本节初稿写成“节点执行完不提交”。读完 collect 的会话记录后确认：**它提交了**，
+      而且是诚实的 `status=BLOCKED`（`mcp__teamharness__task {action: submit, taskId: exec-e77072bd…}`，
+      产出 `head-evidence.md` 9712B）。节点仍 `in_progress` 是因为 BLOCKED 候选在等 Leader 复核。
+    - 真正的阻塞：**任务沙箱看不到仓库**。DSH 的 bash 工具以
+      `shared/tasks/<exec>/workspace` 为根，而 `repo_sync.py` 把仓库放在容器根下的
+      `/workspace/chip-deep`；实测 `ls -ld /workspace/chip-deep` 与 `/workspace` 都是
+      `No such file or directory`（exit 2），`git -C /workspace/chip-deep rev-parse` exit 128。
+      节点工作区里当前只有它自己写的 `head-evidence.md`。
+    - 因此 A+ 方案要补最后一块：把仓库放进**每次执行的工作区**（`shared/tasks/<exec>/workspace/chip-deep`），
+      而不是容器根 `/workspace`；同理 pytest 也要放进工作区（`./.pylibs` + `PYTHONPATH`）。
+      在这之前，任何“需要读业务仓”的节点都会诚实地报 BLOCKED。
+    - 证据：`evals/results/S-001-20261206T080325Z.json`（`verdict: timeout`，节点 in_progress）。
+
+25. **产物页显示为空（2026-12-06 16:10，已修）：Dashboard 缺 `AGENTTEAMS_FS_BUCKET`**
+    - 症状：`#workbench/tasks/artifacts` 右侧红字 `文件存储未配置`，`/api/agentteams/collaboration-files/` 503；
+      实际任务 `task-09b292aeb4df6174f23e09aac4648b0a` 的 `artifacts/<sha256>`（3482B）在 MinIO 里确实存在。
+    - 根因：dashboard 的 bucket 只在 Next 进程启动时读（`/app/src/lib/minio-client.ts` 的
+      `AGENTTEAMS_FS_BUCKET || AGENTTEAMS_MINIO_BUCKET`），安装脚本创建的容器只给了 endpoint/key/secret，
+      **没给 bucket**；controller 的 embedded MinIO（`127.0.0.1:9000`，bucket `agentteams-storage`）一直正常。
+    - 处置：补 env 后**重建**容器（重启不生效）：保留 image/network/`127.0.0.1:13000:3000`/卷/restart 策略，
+      `--env-file` 注入 `AGENTTEAMS_FS_BUCKET=agentteams-storage`；验证 `prefix=artifacts/` 返回 200 与文件对象。
+    - 防回归：`scripts/smoke.py` 新增 `dashboard storage` 检查（缺 bucket 或与 controller 不一致直接 FAIL）；
+      操作手册 `runbooks/incident.md` §10。重装 Dashboard 时若沿用旧脚本会复现，根治要上游改 installer。
+
+以上第 7–25 条的处置原则见 `docs/adr/0002-upstream-defect-handling.md`：默认停在 L1（配置绕行），
 L2（补丁）只给 `prepare-skills` 竞态与「跳过分支加一行 trace」留了口子。上游 issue 草稿现有 5 份
 （新增 `agentteams-03-ingested-inputs-never-dispatched.md`），均**尚未提交**，在 `docs/upstream-issues/`
 （清单见该目录 README）；提交后要把 issue 链接补回本表第 7–10 条。
