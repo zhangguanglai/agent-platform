@@ -1,42 +1,44 @@
 {
   "app": "platform",
-  "updated_at": "2026-12-06T12:06:14+00:00",
+  "updated_at": "2026-12-06T14:48:31+00:00",
   "items": {
     "zhangguanglai/agent-platform#24": {
       "key": "zhangguanglai/agent-platform#24",
       "number": 24,
       "title": "repo: 让配置仓自身也能被 repo_sync 播种",
       "url": "https://github.com/zhangguanglai/agent-platform/issues/24",
-      "state": "queued",
+      "state": "dropped",
       "labels": [
         "agent-task",
         "agent:local",
         "agent:ready"
       ],
       "github_updated_at": "2026-12-06T12:06:01Z",
-      "updated_at": "2026-12-06T12:06:01Z",
+      "updated_at": "2026-12-06T14:48:31+00:00",
       "spec": "tasks/backlog/platform/zhangguanglai-agent-platform-24.md",
       "dispatched_at": null,
       "local": true,
-      "note": "local: 由宿主执行，不派发给平台"
+      "note": "local: 由宿主执行，不派发给平台",
+      "task_id": "task-80c11900740a25d18f78ea5bcebbade6"
     },
     "zhangguanglai/agent-platform#23": {
       "key": "zhangguanglai/agent-platform#23",
       "number": 23,
       "title": "queue: 解决「清完 pending 又被回填」的陈旧条目",
       "url": "https://github.com/zhangguanglai/agent-platform/issues/23",
-      "state": "queued",
+      "state": "dropped",
       "labels": [
         "agent-task",
         "agent:local",
         "agent:ready"
       ],
-      "github_updated_at": "2026-12-06T12:05:59Z",
-      "updated_at": "2026-12-06T12:05:59Z",
+      "github_updated_at": "2026-12-06T14:47:40Z",
+      "updated_at": "2026-12-06T14:48:31+00:00",
       "spec": "tasks/backlog/platform/zhangguanglai-agent-platform-23.md",
       "dispatched_at": null,
       "local": true,
-      "note": "local: 由宿主执行，不派发给平台"
+      "note": "local: 由宿主执行，不派发给平台",
+      "task_id": "task-76841afe3bfd2649aeb92aef2beebdda"
     },
     "zhangguanglai/agent-platform#22": {
       "key": "zhangguanglai/agent-platform#22",
