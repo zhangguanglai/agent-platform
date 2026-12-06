@@ -276,3 +276,31 @@ inference.begin  room_id=!9gA0L4XM…   →   inference.end exit_code=0
    `probe: reply pong only`，看是否在 2 分钟内回复。
 
 **不要做**：直接 `docker restart`/`docker start` Worker（会绕过 controller，触发 `HTTP 401` 死循环）。
+
+
+### 11.1 重建 Worker（拿回干净账号态）
+
+适用于：幽灵 pending 经 API 删不掉、或某 Worker 的会话状态反复被围栏拒绝。
+
+```bash
+# 1) 备份（在 worker 容器内打包，再拷回宿主）
+docker exec agentteams-worker-<name> sh -c "tar czf /tmp/b.tgz -C /root/agentteams-fs/agents/<name> runtime"
+docker cp agentteams-worker-<name>:/tmp/b.tgz .tmp/<name>-runtime-<ts>.tgz
+
+# 2) 它在团队里时，先换临时 leader：GET /api/v1/teams/<team> -> 改 role -> PUT
+#    agt delete worker 直接删会 409；PUT team 删掉唯一 leader 会 400
+
+# 3) 删 Worker
+docker exec agentteams-controller agt delete worker <name>
+
+# 4) 重建：整份渲染文件可能“报 configured 但没建”，用单文档再 apply 一次
+docker exec agentteams-controller agt apply -f /tmp/_<name>.yaml
+docker exec agentteams-controller agt worker wake --name <name>
+
+# 5) 验收
+docker exec agentteams-controller agt get workers -o json      # 5 个 Running
+docker exec agentteams-controller agt get teams -o json        # Active，leader/readyWorkers 正确
+python scripts/chat_probe.py <name> "probe: reply pong only" 120  # 10 秒内应回 pong
+```
+
+实测代价约 5 分钟；任务数据在 controller 侧，不受影响。
