@@ -623,7 +623,18 @@ python scripts/smoke.py
       下一步应确认 repo-analyst 的会话里任务工具是否可见/可用（看它 \sessions/session-task-*.jsonl\ 的工具清单），
       再决定是改节点 spec（明确要求 submit）还是上报上游。
 
-以上第 7–24 条的处置原则见 `docs/adr/0002-upstream-defect-handling.md`：默认停在 L1（配置绕行），
+25. **产物页显示为空（2026-12-06 16:10，已修）：Dashboard 缺 `AGENTTEAMS_FS_BUCKET`**
+    - 症状：`#workbench/tasks/artifacts` 右侧红字 `文件存储未配置`，`/api/agentteams/collaboration-files/` 503；
+      实际任务 `task-09b292aeb4df6174f23e09aac4648b0a` 的 `artifacts/<sha256>`（3482B）在 MinIO 里确实存在。
+    - 根因：dashboard 的 bucket 只在 Next 进程启动时读（`/app/src/lib/minio-client.ts` 的
+      `AGENTTEAMS_FS_BUCKET || AGENTTEAMS_MINIO_BUCKET`），安装脚本创建的容器只给了 endpoint/key/secret，
+      **没给 bucket**；controller 的 embedded MinIO（`127.0.0.1:9000`，bucket `agentteams-storage`）一直正常。
+    - 处置：补 env 后**重建**容器（重启不生效）：保留 image/network/`127.0.0.1:13000:3000`/卷/restart 策略，
+      `--env-file` 注入 `AGENTTEAMS_FS_BUCKET=agentteams-storage`；验证 `prefix=artifacts/` 返回 200 与文件对象。
+    - 防回归：`scripts/smoke.py` 新增 `dashboard storage` 检查（缺 bucket 或与 controller 不一致直接 FAIL）；
+      操作手册 `runbooks/incident.md` §10。重装 Dashboard 时若沿用旧脚本会复现，根治要上游改 installer。
+
+以上第 7–25 条的处置原则见 `docs/adr/0002-upstream-defect-handling.md`：默认停在 L1（配置绕行），
 L2（补丁）只给 `prepare-skills` 竞态与「跳过分支加一行 trace」留了口子。上游 issue 草稿现有 5 份
 （新增 `agentteams-03-ingested-inputs-never-dispatched.md`），均**尚未提交**，在 `docs/upstream-issues/`
 （清单见该目录 README）；提交后要把 issue 链接补回本表第 7–10 条。
