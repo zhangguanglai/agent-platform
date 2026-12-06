@@ -61,8 +61,13 @@ def slug(text: str, limit: int = 48) -> str:
 
 
 def profile_repo() -> tuple[str, str]:
-    """从 profile.yaml 的 repo.url 推出 owner/name；失败则退回环境变量。"""
+    """优先用 `--repo` / INTAKE_REPO；否则从 profile.yaml 的 repo.url 推出 owner/name。"""
     import yaml
+
+    env = os.environ.get("INTAKE_REPO")
+    if env:
+        owner, _, name = env.partition("/")
+        return owner, name
 
     path = ROOT / "profiles" / "chip-deep" / "profile.yaml"
     try:
@@ -72,9 +77,7 @@ def profile_repo() -> tuple[str, str]:
             return match.group(1), match.group(2)
     except Exception:  # noqa: BLE001 - 退回默认值比崩掉更有用
         pass
-    env = os.environ.get("INTAKE_REPO", "zhangguanglai/chip-deep")
-    owner, _, name = env.partition("/")
-    return owner, name
+    return "zhangguanglai", "chip-deep"
 
 
 def app_name() -> str:
@@ -712,6 +715,8 @@ revert 单个 PR
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--app", default=app_name(), help="backlog 归属应用（默认 chip-deep）")
+    parser.add_argument("--repo", default="", metavar="OWNER/NAME",
+                        help="issue 所在仓（默认取 profile；配置仓自身用 zhangguanglai/agent-platform）")
     parser.add_argument("--label", default=READY_LABEL, help=f"受理标签（默认 {READY_LABEL}）")
     parser.add_argument("--limit", type=int, default=3, help="一次最多处理多少 issue（默认 3）")
     parser.add_argument("--room", default="", help="Manager 房间 id（默认从平台查）")
@@ -729,6 +734,11 @@ def main(argv: list[str] | None = None) -> int:
                         help="把已存在的平台任务挂到 issue 上，不重复派发，如 7=task-abc123")
     args = parser.parse_args(argv)
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
+    if args.repo:
+        os.environ["INTAKE_REPO"] = args.repo
+    if args.app:
+        os.environ["INTAKE_APP"] = args.app
 
     if args.check:
         return check()
