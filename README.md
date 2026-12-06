@@ -23,6 +23,8 @@ python scripts/smoke_task.py --apply  # 真派发：以 admin 身份给 Manager 
 python scripts/git_push.py origin main --dry-run   # 先看会推什么（token 从 $env:GITHUB_PAT 取）
 python scripts/closure_watch.py         # 只读：列出平台侧卡住的任务/节点/未投递的 handoff
 python scripts/dispatch_probe.py --worker dev-lead   # 只读：worker 里“已接收但从未派发”的 Matrix 输入
+python scripts/repo_sync.py --repo D:\MyWorkspace\chip-deep --workers all --pytest   # 把业务仓副本 + pytest 送进 worker
+python scripts/repo_sync.py --workers all --status   # 只查各 worker 的仓库与 pytest 状态
 ```
 
 应用资源清单（先 Worker → Team → Human）：
