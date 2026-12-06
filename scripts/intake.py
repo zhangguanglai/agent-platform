@@ -534,6 +534,56 @@ def gh_comment(key: str, text: str, token: str) -> bool:
         return False
 
 
+def link_existing(app: str, pairs: list[str], token: str, owner: str, name: str) -> int:
+    """把已经存在的平台主任务挂到 issue 上，不重新派发。
+
+    为什么需要它：issue 可能是先 `--new-issue` 建、或人先在平台建了任务，
+    之后才补登记。如果直接 `--pull --apply`，会把同一条需求再派发一次，
+    产生重复主任务。`--link` 只补 backlog 记录，不发消息。
+    """
+    store = load_store(app)
+    linked = 0
+    for pair in pairs:
+        number, _, task_id = pair.partition("=")
+        number = number.strip().lstrip("#")
+        task_id = task_id.strip()
+        if not number.isdigit() or not task_id:
+            print(f"[link] skip {pair!r}：格式应为 ISSUE=TASK-ID")
+            continue
+        issue = gh(f"/repos/{owner}/{name}/issues/{int(number)}", token)
+        if not isinstance(issue, dict) or "number" not in issue:
+            print(f"[link] skip #{number}：读取 issue 失败")
+            continue
+        key = issue_key(owner, name, int(number))
+        labels = sorted({label["name"] for label in issue.get("labels") or []})
+        item = dict(store["items"].get(key) or {})
+        item.update({
+            "key": key,
+            "number": issue["number"],
+            "title": issue.get("title") or "",
+            "url": issue.get("html_url") or "",
+            "labels": labels,
+            "github_updated_at": issue.get("updated_at") or "",
+            "updated_at": now_iso(),
+            "spec": str(spec_path(app, key).relative_to(ROOT)).replace("\\", "/"),
+            "task_id": task_id,
+            "dispatched_at": item.get("dispatched_at") or now_iso(),
+        })
+        if item.get("state") not in ("done", "dropped", "blocked"):
+            item["state"] = "in_progress"
+        item.setdefault("note", "手工关联：任务已存在，未重复派发")
+        store["items"][key] = item
+        spec_path(app, key).parent.mkdir(parents=True, exist_ok=True)
+        spec_path(app, key).write_text(render_spec(issue, owner, name, app), encoding="utf-8")
+        linked += 1
+        print(f"[link] {key} -> {task_id}")
+    if linked:
+        save_store(app, store)
+    else:
+        print("[link] nothing to link")
+    return 0
+
+
 def show_status(app: str, comment: bool = False) -> int:
     store = load_store(app)
     statuses = task_statuses()
@@ -675,6 +725,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--labels", nargs="+", default=["agent-task", "agent:ready"],
                         help="创建 issue 时带的标签（默认 agent-task agent:ready）")
     parser.add_argument("--check", action="store_true", help="离线自检")
+    parser.add_argument("--link", nargs="+", default=[], metavar="ISSUE=TASK",
+                        help="把已存在的平台任务挂到 issue 上，不重复派发，如 7=task-abc123")
     args = parser.parse_args(argv)
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
@@ -684,6 +736,12 @@ def main(argv: list[str] | None = None) -> int:
         return show_list(args.app)
     if args.status:
         return show_status(args.app, comment=args.comment)
+    if args.link:
+        token = os.environ.get("github_pat") or os.environ.get("GITHUB_PAT")
+        if not token:
+            raise SystemExit("缺少 github_pat 环境变量")
+        owner, name = profile_repo()
+        return link_existing(args.app, args.link, token, owner, name)
     if args.new_issue:
         token = os.environ.get("github_pat") or os.environ.get("GITHUB_PAT")
         if not token:
