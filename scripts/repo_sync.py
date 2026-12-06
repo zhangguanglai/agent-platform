@@ -178,14 +178,15 @@ def sync_exec(check: Checks, worker: str, tarball: Path, name: str, exec_id: str
         check.fail(f"{worker}: copy failed: {cp.stderr.strip()[:200]}")
         return
     script = (
-        f"test -d {workspace} || {{ echo 'no workspace' >&2; exit 3; }}; "
+        f"mkdir -p {workspace} && "
         f"rm -rf {workspace}/{name} && tar -xzf {remote} -C {workspace} && rm -f {remote} && "
         f"chmod -R u+w {workspace}/{name} && "
         f"git -C {workspace}/{name} config core.autocrlf false && "
         f"git -C {workspace}/{name} reset --hard HEAD >/dev/null 2>&1 || true; "
-        f"mkdir -p {workspace}/.repo-sync /workspace/.repo-sync && "
-        f"git -C {workspace}/{name} rev-parse HEAD | tee {workspace}/.repo-sync/{name}.head "
-        f"> /workspace/.repo-sync/{name}.head"
+        f"mkdir -p {workspace}/.repo-sync /workspace/.repo-sync; "
+        f"head=$(git -C {workspace}/{name} rev-parse HEAD) && "
+        f"printf '%s\\n' \"$head\" > {workspace}/.repo-sync/{name}.head && "
+        f"printf '%s\\n' \"$head\" > /workspace/.repo-sync/{name}.head && echo \"$head\""
     )
     ex = docker("exec", worker, "sh", "-c", script, timeout=300)
     if ex.returncode != 0:
