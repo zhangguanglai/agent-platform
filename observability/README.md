@@ -38,8 +38,10 @@ docker logs agentteams-worker-python-dev 2>&1 | Select-String -Pattern "ERROR|pa
 
 ## 4. Trace 使用
 
-追踪后端是本机自建的 Langfuse v3（见 [`tracing/README.md`](tracing/README.md)）。
+追踪后端是本机自建的 **Langfuse v4**（4.94.0，见 [`tracing/README.md`](tracing/README.md)）。
 Worker 的 OTel 由 Controller 下发环境变量，**直接 OTLP 打到 Langfuse**，中间没有 Collector。
+v4 以 `dual` 写模式运行：旧表继续写、`/api/public/traces` 等旧读 API 保持可用，同时新 `events_full` 表也在长。
+**Collector Headers 必须带 `x-langfuse-ingestion-version: 4`**，否则只有旧表被写、v4 新表恒为 0。
 
 ```powershell
 # 1) 平台侧：按团队/会话/任务查（数据来自 Langfuse）
@@ -84,6 +86,8 @@ Trace 的 `metadata` 里可以直接按 `agentteams.worker.name` / `agentteams.t
 | `POST /api/v1/observability/apply` 返回 409 | 缺 `revision`（配置已变更） | 先 `GET /config` 取 `revision` 再 apply |
 | Worker 已 `configured` 但无 OTEL 变量 | 配置只对"重建后的"容器生效 | `agt worker sleep` → `wake`，或用 `apply` 里的重建 |
 | Dashboard tracing 页空白 / 401 | 需要管理员会话（level=3）；直连伪造头会被中间件剥掉 | 用管理员账号登录 Dashboard 后再看页面 |
+| v4 起来了但 `events_full` 恒为 0 | Collector Headers 缺 `x-langfuse-ingestion-version: 4` | 补头 → `PUT /config` → `POST /apply` → Worker 重建 |
+| 5 个 `v4_step_*` background migration 一直未完成 | 历史回填被 `LANGFUSE_BACKGROUND_MIGRATION_V4_ENABLE_HISTORIC_BACKFILL=false` 关着 | 属预期；要回填先备 3× ClickHouse 磁盘 |
 
 对齐密钥（本机自建环境的兜底，不是常规流程）：
 

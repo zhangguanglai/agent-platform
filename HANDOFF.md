@@ -33,7 +33,7 @@ DSH 的 workspace 是绑定目录的持久记录，session 的 `cwd` 在创建�
 - `scripts/smoke_task.py` 已能真派发 S-001 只读任务（经 Matrix admin 身份发消息给 Manager 房间，非 `agt message`）；**实跑结果：worker 真跑了，节点收口没发生**（§6.1 第 7–10 条）。
 - `chip-deep` 的 `ai/task-0003-path-authority` **已 rebase 并已推到 `origin`**（外部完成，非本 session）；PR 是否存在未知（本机无 `gh`、无 GitHub 网页登录）。
 - GitHub 访问已定方案：**GitHub App + token**，token 从环境变量 `github_pat` 取（`scripts/git_push.py` 负责注入，不落盘）；GitHub MCP 仍未配置。
-- 追踪已打通：本机自建 **Langfuse v3**（`observability/tracing/`，7 个容器，直连 OTLP 不经 Collector），Controller 配置 `revision=76135460…` 已 apply 到 5 个 Worker，实测一次真实 turn 产生 trace（`coverage=turn,model,tool`），`agt tracing list` 与 Dashboard `#console/governance/tracing` 均能查到。
+- 追踪已打通并升到 **Langfuse v4**（4.94.0，`observability/tracing/`，ClickHouse 25.12.11.4，直连 OTLP 不经 Collector）：`dual` 写模式，旧读 API 与 `agt tracing list` 保持可用，新 `events_full` 同步在长（实测 0 → 76）。Controller 配置 `revision=21fc227b…`（Collector Headers 含 `x-langfuse-ingestion-version: 4`）已 apply 到 5 个 Worker。
 
 ---
 
@@ -229,25 +229,29 @@ docker start agentteams-worker-dev-lead agentteams-worker-repo-analyst agentteam
 python scripts/smoke.py
 ```
 
-### 4.5 追踪后端（2026-12-05 打通）
+### 4.5 追踪后端（2026-12-05 打通，2026-12-06 升到 v4）
 
-平台自带 Tracing 页只负责展示与配置，存储是本机自建的 **Langfuse v3**（`observability/tracing/`）：
+平台自带 Tracing 页只负责展示与配置，存储是本机自建的 **Langfuse v4**（`observability/tracing/`）：
 
 | 项 | 值 |
 |:--|:--|
-| 栈 | `agentteams-tracing` compose，7 容器：postgres / clickhouse / redis / minio / minio-init / langfuse-web / langfuse-worker |
+| 栈 | `agentteams-tracing` compose，7 容器：postgres(16) / clickhouse(25.12) / redis(7) / minio / minio-init / langfuse-web(4.94.0) / langfuse-worker(4) |
+| 写模式 | `dual`（旧表 + `events_full` 双写），历史回填关闭（`..._ENABLE_HISTORIC_BACKFILL=false`） |
 | UI | `http://127.0.0.1:3030`（组织 `AgentPlatform`、项目 `chip-deep`） |
-| Worker 上报 | `OTEL_EXPORTER_OTLP_ENDPOINT=http://agentteams-langfuse-web:3000/api/public/otel`，Basic 认证头由 Controller 注入 |
-| 平台配置 | `revision=76135460-9f94-4dab-b7d0-049bd04d8649`，`mode=collector`（直连）、`captureContent=true`，已 apply 到 5 个 Worker |
+| Worker 上报 | `OTEL_EXPORTER_OTLP_ENDPOINT=http://agentteams-langfuse-web:3000/api/public/otel`，Basic 认证头 + `x-langfuse-ingestion-version: 4` 由 Controller 注入 |
+| 平台配置 | `revision=21fc227b-cc57-4928-88b9-237372cf8de8`，`mode=collector`（直连）、`captureContent=true`，已 apply 到 5 个 Worker |
 | 查询 | `agt tracing list --team chipdeep-squad`；Dashboard `#console/governance/tracing`（需管理员登录） |
 
-实测证据：给 `repo-analyst` 发一条「只回复 pong」，产生 trace `134d6195a27555d4c01d68ee71e6851f`
-（`repo-analyst / turn`，latency 2.747s，`coverage=turn,model,tool`，含 room/team/event 关联字段），
-`agt tracing list` 与 Controller `/api/v1/traces` 都能读到。
+实测证据：v3 时期给 `repo-analyst` 发「只回复 pong」产生 trace `134d6195a27555d4c01d68ee71e6851f`；
+升级后带 v4 头发一条 OTLP 探针，`events_full` 0→1、`traces` 8→9（dual 回写旧表）；
+再用 `verifier` 的真实 turn 验证，`events_full`/`events_core` 长到 76、旧 `traces` 同步到 14。
 
-桩点/坑（已写进 `observability/README.md` §7）：`LANGFUSE_INIT_ORG_ID` 缺了会静默跳过初始化；
+坑（已写进 `observability/README.md` §7 与 `tracing/README.md`）：`LANGFUSE_INIT_ORG_ID` 缺了会静默跳过初始化；
 `api_keys.fast_hashed_secret_key` 与 `.env` secret 不一致时报 `Invalid credentials`；
-`apply` 必须带 `revision` 否则 409；Worker 要 `sleep`→`wake` 重建才拿到 OTEL 变量。
+`apply` 必须带 `revision` 否则 409；Worker 要重建才拿到 OTEL 变量；
+**v4 的 `dual` 模式下不带 `x-langfuse-ingestion-version: 4` 只写旧表，`events_full` 恒为 0**；
+v4 的 5 个 `v4_step_*` 回填迁移会显示未完成（回填被关，属预期）；
+回滚 v3 需先在 v4 容器里 `migrate ... goto 37` 再换镜像。
 
 ---
 
@@ -727,7 +731,7 @@ D:\MyWorkspace\agent-platform\
   docs\upstream-issues\                       # 上游缺陷草稿（agentteams-01..03、dsh-01..02）
   docs\adr\0001-four-plane-architecture.md
   docs\adr\0002-upstream-defect-handling.md
-  observability\tracing\                      # 本机 Langfuse v3 栈（compose + README，.env 不入库）
+  observability\tracing\                      # 本机 Langfuse v4 栈（compose + README + 升级说明，.env / backups 不入库）
   versions\platform.lock.yaml                 # 4 镜像 digest
   profiles\chip-deep\profile.yaml
   profiles\chip-deep\team.yaml

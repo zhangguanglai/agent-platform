@@ -1,10 +1,17 @@
-# 本机自建的追踪栈：Langfuse v3（存储 + 查询）
+# 本机自建的追踪栈：Langfuse v4（存储 + 查询）
 #
 # 用法（在 observability/tracing 目录）：
 #   docker compose --env-file .env up -d
 #   docker compose --env-file .env ps
 #   docker compose --env-file .env down            # 停止，保留数据卷
 #   docker compose --env-file .env down -v         # 连数据一起删（不可恢复）
+#
+# v3 → v4 说明（见 README「升级到 v4」）：
+#   - ClickHouse 必须 ≥ 25.12，PostgreSQL ≥ 15，Redis ≥ 7.0
+#   - v4 默认 events_only 写模式；本文件用 dual 前后兼容：
+#     旧表继续写、新 events 表同时写，历史数据回填暂时关闭
+#   - 回滚到 v3 需要先用 v4 镜像里的 migrate 把 ClickHouse schema 降到 37，
+#     再换回 langfuse/langfuse:3 与 langfuse/langfuse-worker:3
 #
 # 全部服务接在平台网络 agentteams-net 上，因此：
 #   - Worker 用 http://agentteams-langfuse-web:3000/api/public/otel 直接发 OTLP
@@ -35,7 +42,8 @@ services:
     restart: unless-stopped
 
   clickhouse:
-    image: clickhouse/clickhouse-server:24.3
+    # Langfuse v4 要求 ClickHouse ≥ 25.12（JSON 类型、轻量更新、全文索引都依赖它）
+    image: clickhouse/clickhouse-server:25.12
     environment:
       CLICKHOUSE_USER: clickhouse
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?set CLICKHOUSE_PASSWORD in .env}
@@ -103,7 +111,7 @@ services:
     restart: "no"
 
   langfuse-web:
-    image: langfuse/langfuse:3
+    image: langfuse/langfuse:4
     networks:
       default:
         aliases: [agentteams-langfuse-web]
@@ -154,12 +162,20 @@ services:
       LANGFUSE_INIT_USER_PASSWORD: ${LANGFUSE_ADMIN_PASSWORD:?set LANGFUSE_ADMIN_PASSWORD in .env}
       LANGFUSE_INIT_PROJECT_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:?set LANGFUSE_PUBLIC_KEY in .env}
       LANGFUSE_INIT_PROJECT_SECRET_KEY: ${LANGFUSE_SECRET_KEY:?set LANGFUSE_SECRET_KEY in .env}
+      # v3 → v4 迁移开关（详见 README「升级到 v4」）：
+      #   dual        = 旧 traces/observations 表与新 events 表同时写，v3 读 API 继续可用
+      #   dual_write  = 原生 OTel 生产者走服务端补齐 trace 属性（DSH 未带 v4 头，保守选择）
+      #   回填关闭     = 先确认 dual write 健康，再单独打开历史回填
+      LANGFUSE_MIGRATION_V4_WRITE_MODE: dual
+      LANGFUSE_MIGRATION_V4_NATIVE_OTEL_BEHAVIOUR: dual_write
+      LANGFUSE_BACKGROUND_MIGRATION_V4_ENABLE_HISTORIC_BACKFILL: "false"
+      LANGFUSE_MIGRATION_V4_ALLOW_PREVIEW_OPT_IN: "true"
     ports:
       - "127.0.0.1:3030:3000"
     restart: unless-stopped
 
   langfuse-worker:
-    image: langfuse/langfuse-worker:3
+    image: langfuse/langfuse-worker:4
     depends_on:
       postgres:
         condition: service_healthy

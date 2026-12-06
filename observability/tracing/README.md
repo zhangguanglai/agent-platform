@@ -1,10 +1,48 @@
-# 本机追踪栈（Langfuse v3）
+# 本机追踪栈（Langfuse v4）
 
 平台自带的 Tracing 页面只负责**展示和配置**，不提供存储：Controller 保存可观测配置，
 Worker 通过 OTLP 把 span 发出去，Dashboard 查 Langfuse。三者缺一，页面就是空的。
 
 这个目录补齐本机缺的存储层。**Worker 直接 OTLP 打 Langfuse，不经过 Collector** —— 少一个故障点，
 Langfuse 自带 `/api/public/otel` 入口（Basic 认证），实测可用。
+
+## 版本与升级（v3 → v4）
+
+当前镜像：`langfuse/langfuse:4`（4.94.0）、`langfuse/langfuse-worker:4`、
+`clickhouse/clickhouse-server:25.12`（25.12.11.4）、`postgres:16-alpine`、`redis:7-alpine`。
+
+v4 的前置条件（官方 `upgrade-v3-to-v4`）：ClickHouse **≥ 25.12**、PostgreSQL ≥ 15（推荐 16）、Redis ≥ 7.0。
+本次升级按官方三步走，每一步都保持可运行：
+
+1. **升基础设施**：先备份（`backups/clickhouse-*.tgz`、`backups/pg-*.dump`），把 ClickHouse 换到 25.12，
+   等 `healthy`、`SELECT version()` = `25.12.11.4`，并确认 v3 的 web 仍能读旧 trace。
+2. **升服务**：web/worker 换 `:4`，写模式保持 `dual`。compose 里已固化这四个变量：
+   `LANGFUSE_MIGRATION_V4_WRITE_MODE=dual`、`LANGFUSE_MIGRATION_V4_NATIVE_OTEL_BEHAVIOUR=dual_write`、
+   `LANGFUSE_BACKGROUND_MIGRATION_V4_ENABLE_HISTORIC_BACKFILL=false`、`LANGFUSE_MIGRATION_V4_ALLOW_PREVIEW_OPT_IN=true`。
+   启动时自动跑 ClickHouse 迁移（新增 `events_full` / `events_core` / `topics` / `billable_events` 等表）。
+   `dual` 下旧表继续写，读 API（`/api/public/traces`）保持可用，`agt tracing` 不受影响。
+3. **切新数据模型**：暂不切 `events_only`。历史回填（`v4_step_2/3/4`）先关着，等 dual 稳定后单独打开；
+   打开前需准备约 **3× ClickHouse 磁盘**。**注意**：不做回填时这几个 background migration 会一直显示未完成，属预期。
+
+**关键一点**：`dual` 模式下，只有带 `x-langfuse-ingestion-version: 4` 头的写入才会落到 v4 的 `events_full`，
+否则只写旧表、`events_full` 一直是 0。所以平台的 Collector Headers 里必须同时带这个头：
+
+```text
+Authorization=Basic <base64(pk:sk)>,x-langfuse-ingestion-version=4
+```
+
+实测：加头前后 `events_full` 从 0 → 76，旧读 API 的 `traces` 同步增长（dual write 回写旧表）。
+
+**回滚到 v3**（官方说明）：v4 迁移后不能只换回 `:3` 镜像。需在 v4 容器内执行
+
+```bash
+cd /app/packages/shared && migrate \
+  -source file://clickhouse/migrations/unclustered \
+  -database "${CLICKHOUSE_MIGRATION_URL}?x-multi-statement=true&x-migrations-table-engine=MergeTree" \
+  goto 37
+```
+
+再换回 `langfuse/langfuse:3` / `langfuse-worker:3` 与 `clickhouse/clickhouse-server:24.3`。
 
 ## 组成
 
@@ -46,7 +84,7 @@ curl.exe -s -o NUL -w "%{http_code}`n" http://127.0.0.1:3030/api/public/health  
 | Public Key / Secret Key | `.env` 的 `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY` |
 | Project ID | `chipdeep`（`GET /api/public/projects` 可查） |
 | Collector OTLP/HTTP 地址 | `http://agentteams-langfuse-web:3000/api/public/otel`（直连，不起 Collector） |
-| Collector Headers | `Authorization=Basic <base64(pk:sk)>`，即 `.env` 的 `LANGFUSE_AUTH` |
+| Collector Headers | `Authorization=Basic <base64(pk:sk)>,x-langfuse-ingestion-version=4`（后半段必须有，否则 v4 的 `events_full` 不写） |
 
 保存后点「应用到所选 Worker」——会**重建**运行中的 Worker 容器（中断当前任务），休眠中的下次启动生效。
 
@@ -86,7 +124,7 @@ foreach ($w in 'dev-lead','repo-analyst','python-dev','verifier','code-reviewer'
   "publicKey": "<.env LANGFUSE_PUBLIC_KEY>",
   "secretKey": "<.env LANGFUSE_SECRET_KEY>",
   "collectorEndpoint": "http://agentteams-langfuse-web:3000/api/public/otel",
-  "collectorHeaders": "<.env LANGFUSE_AUTH>",
+  "collectorHeaders": "<.env LANGFUSE_AUTH>,x-langfuse-ingestion-version=4",
   "agentloop": {"region": "", "workspace": "", "project": "", "logstore": ""}
 }
 ```
@@ -94,8 +132,14 @@ foreach ($w in 'dev-lead','repo-analyst','python-dev','verifier','code-reviewer'
 ## 验证
 
 ```powershell
+# 版本（期望 4.94.0）与健康
+curl.exe -s http://127.0.0.1:3030/api/public/health
+
 # Worker 拿到 OTel 变量（9 个，含 endpoint/headers/revision）
 docker exec agentteams-worker-python-dev env | Select-String 'OTEL'
+
+# v4 新表在长（加 version 头之后，旧 trace 只留在 legacy 表）
+docker exec agentteams-tracing-clickhouse-1 clickhouse-client -q "SELECT count() FROM events_full"
 
 # 平台能从 Langfuse 读到 trace（Controller 视角）
 docker exec agentteams-controller python3 /tmp/obs_config.py traces --limit 5
@@ -117,6 +161,8 @@ docker exec -i agentteams-controller agt tracing list --team chipdeep-squad --li
 | `POST /api/v1/observability/apply` 409 | 缺 `revision` | 先 GET `/config` 取 `revision` |
 | Worker 无 `OTEL_*` | 配置只对重建后的容器生效 | `sleep`/`wake` 或重新 apply |
 | trace 有了但 Dashboard 页 401 | 需要管理员会话 | 用管理员登录 Dashboard 再看页面 |
+| v4 起来了但 `events_full` 恒为 0 | 写入没带 `x-langfuse-ingestion-version: 4` | 在 Collector Headers 里加上该头并重新 apply |
+| `background_migrations` 里 5 个 `v4_step_*` 一直未完成 | 历史回填被关（`LANGFUSE_BACKGROUND_MIGRATION_V4_ENABLE_HISTORIC_BACKFILL=false`） | 属预期；要回填再打开并预留 3× 磁盘 |
 
 ## 停止与清理
 
