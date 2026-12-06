@@ -1,0 +1,23 @@
+{
+  "task_id": "task-2f96c8fb1e25fe721de10a0bb770eed7",
+  "team": "chipdeep-squad",
+  "leader": "dev-lead",
+  "status": "in_progress",
+  "verdict": "timeout",
+  "nodes": [
+    {
+      "id": "collect",
+      "assignedTo": "repo-analyst",
+      "status": "in_progress"
+    },
+    {
+      "id": "verify",
+      "assignedTo": "verifier",
+      "status": "planned"
+    }
+  ],
+  "wakes": [],
+  "worker_errors": {},
+  "started_at": "2026-12-06T07:47:43.807376+00:00",
+  "finished_at": "2026-12-06T08:03:25.229849+00:00"
+}

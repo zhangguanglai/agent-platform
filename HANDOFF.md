@@ -590,23 +590,25 @@ python scripts/smoke.py
     - 回滚：`agt update worker --name dev-lead --image …/agentteams-harness-deepseek:v1.2.9`。
     - 到期日：2027-03-06（见 `versions/platform.lock.yaml` 的 `spec.patches`）。
 
-23. **⑤ 已闭环（2026-12-06）：清陈旧 pending + p1–p5 补丁**
+23. **⑤ 已闭环（2026-12-06）：p6 补丁（0004 最新优先），全部 5 个 Worker 已灰度**
     - 状态模型（读文件确认）：输入落在 `runtime/matrix/state.json` 的 `pending`，每条事件在
       `runtime/matrix/events/<key>.json` 里带 `execution.state`（`active` / `needs_verification` /
       `cancelled` / `completed`）。控制器只有读接口，**没有 reclaim/delete**。
-    - 关键发现：`cancelled` 的 execution 会**留在 pending**，而 `message_claim` 对终态直接报
-      `message execution is terminal` → 主循环每 5 秒重试同一房间，新消息排不进去。
-    - 处置：`scripts/release_stale_pending.py`（`sleep` → 备份 → `pending=[]` → `wake`，约 40 秒）。
-      实测清 dev-lead 的 10 条后 30 秒内：manager 探测消息 → `inference.begin` → `inference.end exit_code=0`
-      → 房间回复 `pong`；再跑完整 S-001：Manager 建任务 → **Leader 自己建 DAG**（collect→repo-analyst、
-      verify→verifier）→ 两节点 completed → 主任务 15:32:13 `completed`，证据
-      `evals/results/S-001-20261206T073213Z.json`（`acceptance.has_40hex_sha=true`）。
-    - 这之前同一路径完全不通：`handoff=queued`、`roomId=null`、Leader 零事件。现在 `05` 的「个人房间消息」
-      与「任务房间派发」两条路都能走，且是端到端真实任务，不是手工注入 DAG。
-    - 残余噪声：清理后 consumer 游标会重新同步一次旧 room 状态，pending 回填少量历史条目；
-      仍有零星 `worker runtime state changed` / `poisoned_abandon_failed`（约每分钟 1 条），不阻塞新消息。
-    - 其余 4 个 Worker 尚未灰度 p5，也尚未清 pending（见下一步）。
-    - 操作手册：`runbooks/incident.md` §9。
+    - 关键发现：`cancelled` 的 execution 会**留在 pending**，`message_claim` 对终态直接报
+      `message execution is terminal` → 主循环每轮都先撞上同一批陈旧条目；清队列只是临时窗口，
+      `wake` 后旧条目会随 room 状态同步回填（实测清 0 后很快回到 10 条）。
+    - 处置分两层：`scripts/release_stale_pending.py`（`sleep` → 备份 → `pending=[]` → `wake`，约 40 秒，
+      现在只作为降噪选项）＋ **p6 补丁 0004**：claim 报 `terminal` 也记入 `STALE_EXECUTIONS` 跳过，
+      并按 `origin_server_ts` 从新到旧派发同一房间的输入。
+    - 实测（p6，pending=11 未清理）：manager → dev-lead 个人房间一条消息，40 秒内
+      `runtime.ready → inference.begin → tool → inference.end`，房间回复 `pong`；随后 5 个 Worker
+      全部 `agt update worker --image …:v1.2.9-p6` + `wake`，均 `Running`、无 `skillWarnings`。
+    - 灰度前的对照：同一路径 `handoff=queued`、`roomId=null`、Leader 零事件；清队列窗口内曾跑出完整
+      S-001（Manager 建任务 → Leader 自己建 DAG → 两节点 completed → 主任务 `completed`，证据
+      `evals/results/S-001-20261206T073213Z.json`）。
+    - 代价：最新优先可能让更旧的条目在消息密集时长期让位（饿死）；对“发一条等回复”的运维场景可接受，
+      顺序敏感的事务要在消息里带序号、避免并发灌入。
+    - 操作手册：`runbooks/incident.md` §9 / §9.1；镜像与补丁清单：`patches/README.md`。
 
 以上第 7–23 条的处置原则见 `docs/adr/0002-upstream-defect-handling.md`：默认停在 L1（配置绕行），
 L2（补丁）只给 `prepare-skills` 竞态与「跳过分支加一行 trace」留了口子。上游 issue 草稿现有 5 份

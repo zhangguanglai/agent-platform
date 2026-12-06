@@ -205,26 +205,51 @@ python scripts/release_stale_pending.py --all --apply       # 全部 Worker（�
 它做四件事：`agt worker sleep` → 备份 `state.json` 到 `.tmp/backups/` → `pending = []`（事件文件、results、
 consumer 游标都保留）→ `wake`。单个 Worker 约 40 秒。
 
-**验证是否生效**：清完后 30 秒内，往该 Worker 的个人房间发一条消息，应看到
+**验证是否生效**：往该 Worker 的个人房间发一条消息，应看到
 
 ```text
 inference.begin  room_id=!9gA0L4XM…   →   inference.end exit_code=0
 ```
 
-**实测（2026-12-06）**：
+## 9.1 更根本的处置：p6 镜像（0004 “最新优先”）
+
+清队列只能打开一个窗口：`wake` 之后旧条目会随着 room 状态同步回填到 `pending`（实测 dev-lead 清成 0 后
+很快回到 10 条），因此**清队列不是闭环的必要条件，也不是持久手段**。
+
+`patches/0004-matrix-bridge-skip-terminal-and-dispatch-newest.patch` 做了两件事：
+
+- `message_claim` 报 `message execution is terminal` 时，同样把该 key 记入 `STALE_EXECUTIONS` 并跳过
+  （与 0002 的 `runtime state changed` 同路）；
+- 主循环按 `input.origin_server_ts` **从新到旧**取用同一房间的输入，新消息不再排在陈旧条目后面。
+
+实测（2026-12-06，dev-lead 跑 `v1.2.9-p6`，`pending=11` 未清理的状态）：
+
+```text
+07:44:54 runtime.ready
+07:45:03 inference.begin      ← 探测消息（manager → dev-lead 个人房间）
+07:45:25 inference.end
+房间回复：pong
+```
+
+随后 5 个 Worker 全部灰度到 p6，均 `Running`、无 `skillWarnings`。
+
+**代价（必须知道）**：最新优先意味着“更旧的条目”可能在消息密集时长期得不到处理（饿死）。
+对“运维发一条、等一个回复”的场景可接受；对顺序敏感的多步事务，应在消息里带序号并避免并发灌入。
+
+**实测（2026-12-06，清队列窗口内）**：
 
 - 清 dev-lead 的 10 条 pending → 唤醒后 30 秒收到 manager 探测消息，`inference.begin` → `inference.end exit_code=0`，
   房间回复 `pong`；
 - 随后跑完整 S-001（Manager 建任务 → Leader 自己建 DAG → repo-analyst → verifier → 主任务 completed），
   证据 `evals/results/S-001-20261206T073213Z.json`（`acceptance.has_40hex_sha=true`）。
-  在这之前，Leader 个人房间的消息从不触发推理。
 
 **注意**：
 
 - 清 pending 会丢该 Worker 的个人房间历史输入（任务数据、事件文件不受影响），先确认没有待处理的人工要求。
-- 清完 pending 后 `consumer` 游标会让旧的 room 状态重新同步一次，pending 可能回填少量历史条目；
-  它们不再阻塞新消息，属于已知噪声，不影响闭环。
+- 清完 pending 后 `consumer` 游标会让旧的 room 状态重新同步一次，pending 会回填历史条目——
+  **这是常态，不是异常**；p6 之后它们不再阻塞新消息。
 - 这不是根治：根治要上游在 cancel/finish 时把终态条目移出 pending（已记录到
   `docs/upstream-issues/agentteams-04-verify-mode-never-abandoned.md`）。
+
 
 

@@ -111,7 +111,9 @@ def syntax(report: Report, patched: Path) -> bool:
 def contains_fix(patched: Path) -> bool:
     text = patched.read_text(encoding="utf-8")
     return ('if mode == "verify":' in text and "matrix.verify_abandoned" in text
-            and "STALE_EXECUTIONS" in text and "matrix.stale_execution_skipped" in text)
+            and "STALE_EXECUTIONS" in text and "matrix.stale_execution_skipped" in text
+            and 'and "terminal" not in message' in text
+            and 'for source in ordered:' in text)
 
 
 def main(argv: list[str]) -> int:
