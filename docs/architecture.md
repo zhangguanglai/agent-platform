@@ -71,8 +71,65 @@
 |:--|:--|:--|
 | 配置 → 控制面 | 声明式 YAML（`agt apply -f`） | 人/CI → controller |
 | 控制面 → 执行面 | 任务 DAG（`runtime/task` RPC）+ Matrix 房间消息 | manager / leader → worker 容器 |
-| 执行面 → 业务面 | Git（`ai/**` 分支 + PR）+ CI 状态 | worker → 业务仓 |
+| 执行面 → 业务面 | **worker 产 diff → 宿主 `repo_bridge.py` → 业务仓 PR**（A+，见 §2.1） | worker 不持有凭据；push 发生在宿主 |
 | 执行面 → 观测面 | OTLP/HTTP（直连 Langfuse，无 Collector） | worker → `agentteams-tracing-*` |
+
+### 2.1 仓间交互矩阵（谁读谁、谁写谁、用什么身份）
+
+先纠一个常见误解：**控制面与执行面不是本仓维护的“仓”**，它们是两个上游镜像
+（`versions/platform.lock.yaml` 锁 digest）。所以“四仓”严格说是：
+
+```text
+配置仓 agent-platform（我们维护）
+   ├─ 声明 ─► 控制面 AgentTeams（镜像，上游）
+   │              └─ 派任务 ─► 执行面 DSH（镜像，上游）
+   │                              └─ 产 diff ─► 业务仓 chip-deep（独立仓）
+   └─ 只经 PR 读业务仓的合并结果，从不直接写
+```
+
+| # | 链路 | 方向 | 协议 / 形态 | 身份与凭证 | 同步性 | 断了的样子 |
+|:--|:--|:--|:--|:--|:--|:--|
+| 1 | 配置 → 控制面 | 本仓 → controller | `agt apply -f build/<app>/agentteams.yaml`（声明式 YAML） | controller 容器内 `cli-token` | 同步，秒级 | `agt apply` 报错；运行态保持旧值 |
+| 2 | 人 → Manager | 人 → manager 容器 | Matrix `PUT /rooms/<room>/send/m.room.message` | admin 账号（在 manager 容器 env，不落宿主机文件） | 同步，约 15–60 秒回执 | 房间里有字，没有任何任务 |
+| 3 | Manager → 控制面 | manager → controller | `mcp__teamharness__task` → `runtime/task` RPC | manager 的 Matrix token | 同步 | 主任务 `planned`、`nodes=[]` |
+| 4 | 控制面 → 执行面（唤醒） | controller → worker 容器 | 派发 + `agt worker wake`（**实测派发不唤醒**，§9-①） | controller 内部 | 异步 | 容器 `Exited`、节点停 `assigned` |
+| 5 | Leader → Worker | dev-lead → 4 个 worker | 任务 DAG（`runtime/task`）+ 房间消息 | leader / worker 的 Matrix token | 异步 | 节点 `assigned` 不动（§9-④/⑤） |
+| 6 | Worker → 业务仓 | **worker → 宿主 → 业务仓**（A+） | worker 只产 `git diff`；宿主 `repo_bridge.py` 做守卫、apply、commit、push、开 PR | `github_pat` **只在宿主**，容器内没有 | 半自动（人触发脚本） | patch 被守卫拒（>3 文件/>400 行/数据目录）；PR 建不出 |
+| 7 | 执行面 → 观测面 | worker → Langfuse | OTLP/HTTP `/api/public/otel`，头带 `x-langfuse-ingestion-version: 4` | Langfuse pk/sk（Basic） | 异步批量 | `events_full` 不增长、`agt tracing` 空 |
+| 8 | 本仓 → GitHub | 宿主 → GitHub | `git_push.py`（git）+ PR REST | `github_pat`（需 Workflows 权限） | 手动 | push 被分支保护拒、PR 建不出 |
+
+一条写代码任务的时序（Mermaid，GitHub 可直接渲染）：
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor H as 人（rd-owner）
+    participant M as Manager 容器
+    participant K as controller
+    participant L as dev-lead
+    participant W as worker（如 python-dev）
+    participant B as 宿主 repo_bridge.py
+    participant R as 业务仓 chip-deep
+
+    H->>M: 在 Manager 房间说需求（Matrix）
+    M->>K: mcp task create → 主任务
+    K-->>L: handoff queued（runtime/task 通知）
+    Note over K,L: 最脆的一跳：queued 可能永远不变 delivered（§9-⑤）
+    L->>K: task plan 拆 DAG，节点 assigned
+    K-->>W: 派发（实测不会唤醒 Sleeping worker，§9-①）
+    W->>W: DSH run：读 /workspace 仓副本、跑 pytest、产 diff
+    W-->>B: 宿主 docker exec 抽 patch（worker 无凭据）
+    B->>B: 守卫：≤3 文件、≤400 行、禁 data/.env/*.db
+    B->>R: apply → commit on ai/task branch → push → PR
+    R-->>H: PR + CI 状态
+    H->>R: 人类合并（G6）
+```
+
+配置仓只出现在链路 1 与“本仓 → GitHub”（改 `profiles/` → render → apply → PR），
+**它从不直接写业务仓**；业务仓对平台的“反向”也只有 PR 状态可读。
+
+**判定顺序**：先看任务表（`agt task get`），再看房间事件（Matrix 历史），再看
+推理（Langfuse trace），最后看环境（`docker logs`）。四层依次收窄，跳步会误判。
 
 ---
 
