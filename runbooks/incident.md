@@ -113,6 +113,24 @@ docker exec agentteams-controller agt task cancel <main-task-id> --team chipdeep
 
 收口时把三连的真实输出贴进 note，这样下一个人不用重跑。
 
+**方案 A（已落地）：把仓库副本 + pytest 送进容器**
+
+Worker 没有宿主机 bind mount、也没有 egress，但可以把宿主仓打包后 `docker cp` 进去。用 `scripts/repo_sync.py`：
+
+```powershell
+python -m pip download pytest -d .tmp/wheels      # 只在宿主有网时做一次
+python scripts/repo_sync.py --repo D:\MyWorkspace\chip-deep --workers all --pytest
+python scripts/repo_sync.py --workers all --status
+```
+
+- 副本在 `/workspace/<repo>`，pytest 在 `/opt/pylibs`，验收命令写成
+  `PYTHONPATH=/opt/pylibs python -m pytest ...`；
+- 打包排除 `data/`、缓存与 `*.db`（chip-deep 全仓 1.6GB，排除后 2.5MB）；
+- 解包后执行 `git config core.autocrlf false` + `git reset --hard HEAD`，否则 Windows 工作区的
+  CRLF 会让 `git status` 报出一百多个「已修改」的幻影改动；
+- 副本活在容器里：`sleep`/`wake` 不丢，**重建（apply / 换镜像）后必须重跑同步**；
+- 写操作仍然只发生在任务目录：Worker 产出的改动以 patch 交回宿主仓，平台不直接改业务数据。
+
 ## 7. Leader 卡住时的应急：以 Leader 身份提交 DAG
 
 当 Leader 因 §2 的会话问题收不到主任务、但节点已经规划好时，可以**代替 Leader** 把 DAG 提交进去（这只是恢复手段，不是常规路径）。
