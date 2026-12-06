@@ -1,0 +1,11 @@
+{
+  "task": "task-0006",
+  "worker": "agentteams-worker-python-dev",
+  "branch": "ai/task-0006-task-0006",
+  "files": [
+    "tests/test_bridge_smoke.py"
+  ],
+  "patch_bytes": 591,
+  "pr": "opened",
+  "at": "2026-12-06T01:32:21Z"
+}

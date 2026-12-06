@@ -151,3 +151,33 @@ docker exec agentteams-worker-dev-lead agt task plan <main-task-id> --file /tmp/
 - `--json` 内联容易在 PowerShell 里被引号吃掉，优先用 `--file`。
 - 提交成功后任务房间会立刻建出来，`assignments` 里能看到接收者；这一步只解决「DAG 没提交」，不解决「Worker 环境缺东西」。
 
+## 8. Worker 产出的改动怎么交回业务仓：repo_bridge（A+ 方案）
+
+Worker 能在 `/workspace/<repo>` 里改代码、跑测试，但**不能 push**（没有 egress，也不该持有业务仓凭据）。
+闭环方式是：Worker 产出 commit / 工作区改动 → 宿主侧抽取 patch → 宿主仓新建分支并开 PR → 业务仓自己的 CI 接手。
+
+```powershell
+# 1) 先看拿到什么（默认 dry-run，不写任何东西）
+python scripts/repo_bridge.py --worker python-dev --task task-0006
+
+# 2) 应用并开 PR（凭据只留在宿主，用 github_pat）
+python scripts/repo_bridge.py --worker python-dev --task task-0006 --apply --pr `
+  --host-repo D:\MyWorkspace\chip-deep
+```
+
+前置与约束：
+
+- Worker 的任务分支必须**从 `origin/main` 切出**（`git checkout -B ai/<task> origin/main`）。
+  如果从别的任务分支切，`git diff origin/main` 会把那个任务的全部改动一起带走。
+- 抽取命令是 `git add -A -N` + `git diff <origin/main 或 HEAD> --binary`，
+  所以工作区改动和已 commit 的改动都会被带上。
+- 守卫（`MAX_FILES=3`、`MAX_LINES=400`、禁止 `data/`、`.env`、`*.db`、`secrets/`；
+  内容匹配 `sk-`/`ghp_`/`AKIA`/私钥会直接拒绝）—— 触发时先让 Worker 收窄改动，不要放宽阈值。
+- `--pr` 用 GitHub API 开 PR；`main` 受保护，只能合 PR，不会自动合并。
+- 实测（2026-12-06）：Worker 侧 1 个文件 +14 行 → patch 591 bytes → 宿主 commit `b7ed256`
+  → PR #5 → chip-deep 三条 CI 全部 success。
+
+**已知风险**：`python-dev` 曾出现单次 `inference.begin` 后 12 分钟零工具事件（CPU 1%、容器 Running），
+取消任务并重试即可；遇到这种「推理挂起」不要等，先 `agt task cancel` 再用别的 Worker 或脚本重跑。
+
+

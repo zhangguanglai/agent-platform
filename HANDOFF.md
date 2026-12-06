@@ -24,7 +24,9 @@ DSH 的 workspace 是绑定目录的持久记录，session 的 `cwd` 在创建�
 
 ## 1. 一句话状态
 
-平台闭环**只跑通了一半**：派发与执行可用，Leader 收口不可用（S-001 实跑证据见 `evals/results/S-001-20261205-blocked.json`）；工作台仓已推到 GitHub 并通过 CI（PR #1、#2 均已合并进 `main`），剩下的是**修收口缺陷、接第二个应用**。
+平台闭环**只跑通了一半**：派发与执行可用，Leader 收口不可用（S-001 实跑证据见 `evals/results/S-001-20261205-blocked.json`）；工作台仓已推到 GitHub 并通过 CI（PR #1–#12 均已合并进 `main`），剩下的是**修收口缺陷、接第二个应用**。
+
+- **A+ 业务改动闭环已实测打通（2026-12-06）**：Worker 侧改代码并 commit → `scripts/repo_bridge.py` 抽 patch → 宿主仓 commit → chip-deep **PR #5** → 业务仓 CI 三条全绿。Worker 不需要 egress，也不需要业务仓凭据。
 
 - 常驻 3 容器（controller/manager/dashboard）+ 5 Worker 容器按需启停；Manager 已切 DSH，`ready=true`（2026-12-05 复测）。
 - `AgentPlatform` 已 `git init`，P1 脚手架（profiles/skills/lock/render/smoke/ADR/policies/prompts/runbooks/evals）已落地；远端 `origin` = `https://github.com/zhangguanglai/agent-platform`；`main` 受保护，**改动走 `ai/**` 分支 + PR**（`scripts/git_push.py --branch ai/xxx --create --pr`）。PR **#1**、**#2** 均已合并，`main` CI 全绿。
@@ -509,7 +511,27 @@ python scripts/smoke.py
     - 证据：`evals/results/TASK-0005-20261206T011137Z.json`；文档：`runbooks/incident.md` §6
       增「方案 A（已落地）」小节，`README.md` 脚本清单加 `repo_sync.py`。
 
-以上第 7–17 条的处置原则见 `docs/adr/0002-upstream-defect-handling.md`：默认停在 L1（配置绕行），
+18. **A+ 闭环打通并实测：Worker 改代码 → 宿主抽 patch → chip-deep PR → 业务仓 CI 全绿**（2026-12-06 09:30–09:34）
+    - 新增 `scripts/repo_bridge.py`（约 300 行）：从 worker 的 `/workspace/<repo>` 抽
+      `git add -A -N` + `git diff <origin/main|HEAD> --binary` → 守卫（`MAX_FILES=3`、`MAX_LINES=400`、
+      禁止 `data/`、`.env`、`*.db`、`secrets/`，内容匹配 `sk-`/`ghp_`/`AKIA`/私钥即拒）→ 宿主
+      `git worktree add --detach <base>` + `git apply --binary` → commit `ai/<task>-<slug>` →
+      `--pr` 时用 `http.https://github.com/.extraheader` 推送并经 GitHub API 开 PR。
+      默认 dry-run；证据写 `evals/results/bridge-<task>-<ts>.json`。
+    - 实测：`python-dev` 在 `ai/task-0006-bridge-demo`（**从 `origin/main` 切出**）新增
+      `tests/test_bridge_smoke.py`（+14 行，`1 passed`）并 commit；桥接得到 591 bytes patch、
+      宿主 commit `b7ed256` 推 `ai/task-0006-task-0006` → **chip-deep PR #5**
+      （https://github.com/zhangguanglai/chip-deep/pull/5 ），CI 三条（语法+全量测试、静态检查、
+      任务构建校验）全部 **success**。
+    - 结论：**A+ 方案成立** —— Worker 只产出 diff，凭据与 push 留在宿主，业务仓自己的 CI/CD 接手；
+      这正是「业务仓只通过 Git + CI + PR 与平台交互」的落地形态。
+    - 已知风险（本次遇到）：TASK-0006 首次派发给 `python-dev` 时，`inference.begin` 后 12 分钟零工具
+      事件、CPU 1%、容器 Running（单次推理挂起，非 ⑤）；已 `agt task cancel`，改用脚本重跑。处置写入
+      `runbooks/incident.md` §8 末尾。
+    - 文档：`runbooks/incident.md` 新增 §8「Worker 产出的改动怎么交回业务仓」；
+      `README.md` 脚本清单加 `repo_bridge.py`。
+
+以上第 7–18 条的处置原则见 `docs/adr/0002-upstream-defect-handling.md`：默认停在 L1（配置绕行），
 L2（补丁）只给 `prepare-skills` 竞态与「跳过分支加一行 trace」留了口子。上游 issue 草稿现有 5 份
 （新增 `agentteams-03-ingested-inputs-never-dispatched.md`），均**尚未提交**，在 `docs/upstream-issues/`
 （清单见该目录 README）；提交后要把 issue 链接补回本表第 7–10 条。
