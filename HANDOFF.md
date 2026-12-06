@@ -590,7 +590,25 @@ python scripts/smoke.py
     - 回滚：`agt update worker --name dev-lead --image …/agentteams-harness-deepseek:v1.2.9`。
     - 到期日：2027-03-06（见 `versions/platform.lock.yaml` 的 `spec.patches`）。
 
-以上第 7–21 条的处置原则见 `docs/adr/0002-upstream-defect-handling.md`：默认停在 L1（配置绕行），
+23. **⑤ 已闭环（2026-12-06）：清陈旧 pending + p1–p5 补丁**
+    - 状态模型（读文件确认）：输入落在 `runtime/matrix/state.json` 的 `pending`，每条事件在
+      `runtime/matrix/events/<key>.json` 里带 `execution.state`（`active` / `needs_verification` /
+      `cancelled` / `completed`）。控制器只有读接口，**没有 reclaim/delete**。
+    - 关键发现：`cancelled` 的 execution 会**留在 pending**，而 `message_claim` 对终态直接报
+      `message execution is terminal` → 主循环每 5 秒重试同一房间，新消息排不进去。
+    - 处置：`scripts/release_stale_pending.py`（`sleep` → 备份 → `pending=[]` → `wake`，约 40 秒）。
+      实测清 dev-lead 的 10 条后 30 秒内：manager 探测消息 → `inference.begin` → `inference.end exit_code=0`
+      → 房间回复 `pong`；再跑完整 S-001：Manager 建任务 → **Leader 自己建 DAG**（collect→repo-analyst、
+      verify→verifier）→ 两节点 completed → 主任务 15:32:13 `completed`，证据
+      `evals/results/S-001-20261206T073213Z.json`（`acceptance.has_40hex_sha=true`）。
+    - 这之前同一路径完全不通：`handoff=queued`、`roomId=null`、Leader 零事件。现在 `05` 的「个人房间消息」
+      与「任务房间派发」两条路都能走，且是端到端真实任务，不是手工注入 DAG。
+    - 残余噪声：清理后 consumer 游标会重新同步一次旧 room 状态，pending 回填少量历史条目；
+      仍有零星 `worker runtime state changed` / `poisoned_abandon_failed`（约每分钟 1 条），不阻塞新消息。
+    - 其余 4 个 Worker 尚未灰度 p5，也尚未清 pending（见下一步）。
+    - 操作手册：`runbooks/incident.md` §9。
+
+以上第 7–23 条的处置原则见 `docs/adr/0002-upstream-defect-handling.md`：默认停在 L1（配置绕行），
 L2（补丁）只给 `prepare-skills` 竞态与「跳过分支加一行 trace」留了口子。上游 issue 草稿现有 5 份
 （新增 `agentteams-03-ingested-inputs-never-dispatched.md`），均**尚未提交**，在 `docs/upstream-issues/`
 （清单见该目录 README）；提交后要把 issue 链接补回本表第 7–10 条。

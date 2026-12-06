@@ -27,9 +27,13 @@
 → 语法校验 → 断言标记存在 → `docker build`）。锁文件里 `spec.patches` 记录补丁与 `sha256`，
 `spec.worker.images.worker` 记录合成后的镜像 digest。
 
-状态：**已灰度到 `dev-lead`，未闭环**。补丁能让房间不再被同一条事件永久占住，
-但 controller 仍把已终态的 execution 留在 `pending`，队列无法整体前进；
-彻底修复需上游在 reclaim 时释放陈旧 pending（见 `docs/upstream-issues/agentteams-04-*.md`）。
+状态：**已闭环（2026-12-06，dev-lead）**。三片补丁让房间不再被同一条事件永久占住；
+controller 仍会把已终态的 execution 留在 `pending`，所以**补丁必须配合一次队列释放**：
+`python scripts/release_stale_pending.py --worker dev-lead --apply`（`sleep` → 备份 → `pending=[]` → `wake`）。
+清完后个人房间消息可正常 `claim → resume → inference`，完整 S-001 跑到 `main=completed`
+（证据 `evals/results/S-001-20261206T073213Z.json`）。
+彻底修复仍需上游在 reclaim/finish 时把终态条目移出 pending（见 `docs/upstream-issues/agentteams-04-*.md`）；
+其余 4 个 Worker 尚未灰度 p5，也尚未清队列。
 
 ## 判定标准：什么时候才允许打补丁
 

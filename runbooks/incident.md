@@ -181,4 +181,50 @@ python scripts/repo_bridge.py --worker python-dev --task task-0006 --apply --pr 
 **已知风险**：`python-dev` 曾出现单次 `inference.begin` 后 12 分钟零工具事件（CPU 1%、容器 Running），
 取消任务并重试即可；遇到这种「推理挂起」不要等，先 `agt task cancel` 再用别的 Worker 或脚本重跑。
 
+## 9. 队列里躺着陈旧输入（⑤）：清 pending
+
+**症状**：Manager 说「任务已创建」、Leader 房间里有「请接收这项需求…」，但 Leader 日志一条事件都没有；
+或者日志里每 5 秒重复 `matrix.dispatch` / `matrix.verify_abandoned` / `poisoned_abandon_failed`。
+
+**根因**（已读源码确认，见 `HANDOFF.md` 第 22 条）：
+
+- 输入被正确 ingest 到 Worker 的 `runtime/matrix/state.json` 的 `pending` 里；
+- `recover_message` 遇到 `execution.state == needs_verification` 直接 `return`；
+  取消之后执行变终态，但**终态条目不会被移出 pending**；
+- 控制器只有读接口（`GET runtime/matrix/events/{key}/execution` 等），**没有 reclaim/delete**；
+- 所以队列只能从文件层清，`sleep`/`wake`、重启都不管用（重启后 pending 原样还在）。
+
+**操作**（`scripts/release_stale_pending.py`，默认 dry-run）：
+
+```powershell
+python scripts/release_stale_pending.py                     # 先看每个 Worker 的 pending 规模
+python scripts/release_stale_pending.py --worker dev-lead --apply
+python scripts/release_stale_pending.py --all --apply       # 全部 Worker（逐个 sleep→清→wake）
+```
+
+它做四件事：`agt worker sleep` → 备份 `state.json` 到 `.tmp/backups/` → `pending = []`（事件文件、results、
+consumer 游标都保留）→ `wake`。单个 Worker 约 40 秒。
+
+**验证是否生效**：清完后 30 秒内，往该 Worker 的个人房间发一条消息，应看到
+
+```text
+inference.begin  room_id=!9gA0L4XM…   →   inference.end exit_code=0
+```
+
+**实测（2026-12-06）**：
+
+- 清 dev-lead 的 10 条 pending → 唤醒后 30 秒收到 manager 探测消息，`inference.begin` → `inference.end exit_code=0`，
+  房间回复 `pong`；
+- 随后跑完整 S-001（Manager 建任务 → Leader 自己建 DAG → repo-analyst → verifier → 主任务 completed），
+  证据 `evals/results/S-001-20261206T073213Z.json`（`acceptance.has_40hex_sha=true`）。
+  在这之前，Leader 个人房间的消息从不触发推理。
+
+**注意**：
+
+- 清 pending 会丢该 Worker 的个人房间历史输入（任务数据、事件文件不受影响），先确认没有待处理的人工要求。
+- 清完 pending 后 `consumer` 游标会让旧的 room 状态重新同步一次，pending 可能回填少量历史条目；
+  它们不再阻塞新消息，属于已知噪声，不影响闭环。
+- 这不是根治：根治要上游在 cancel/finish 时把终态条目移出 pending（已记录到
+  `docs/upstream-issues/agentteams-04-verify-mode-never-abandoned.md`）。
+
 
