@@ -17,7 +17,19 @@
 
 ## 当前补丁
 
-无。
+| 补丁 | 目标 | 解决什么 | 镜像 | 到期 |
+|---|---|---|---|---|
+| `0001-matrix-bridge-abandon-verify-mode.patch` | `opt/agentteams/scripts/matrix_bridge.py` | `recover_message` 对 claim 返回的 `verify` 模式静默 return，事件永久占住房间派发位 | `agentteams-harness-deepseek:v1.2.9-p5` | 2027-03-06 |
+| `0002-matrix-bridge-skip-stale-executions.patch` | 同上 | 容器重建后上一代进程的 execution claim 报 `worker runtime state changed`，本 boot 内跳过 | 同上 | 2027-03-06 |
+| `0003-matrix-bridge-abandon-poisoned-messages.patch` | 同上 | checkpoint 不承认的消息（`not admitted` / `work requires delivery or verification`）就地放弃 | 同上 | 2027-03-06 |
+
+三片补丁按文件名顺序叠加（`scripts/build_patched_image.py` 负责：取上游文件 → 逐片 `git apply`
+→ 语法校验 → 断言标记存在 → `docker build`）。锁文件里 `spec.patches` 记录补丁与 `sha256`，
+`spec.worker.images.worker` 记录合成后的镜像 digest。
+
+状态：**已灰度到 `dev-lead`，未闭环**。补丁能让房间不再被同一条事件永久占住，
+但 controller 仍把已终态的 execution 留在 `pending`，队列无法整体前进；
+彻底修复需上游在 reclaim 时释放陈旧 pending（见 `docs/upstream-issues/agentteams-04-*.md`）。
 
 ## 判定标准：什么时候才允许打补丁
 

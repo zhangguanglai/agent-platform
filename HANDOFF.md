@@ -554,7 +554,43 @@ python scripts/smoke.py
     - 边界：`github_pat` 只在宿主进程内存使用，不进容器、不落盘；`--limit` 默认 3；issue 编辑只刷新 spec，不重复派发。
     - 文档：`runbooks/intake.md`；CI 增加 `python scripts/intake.py --check`。
 
-以上第 7–20 条的处置原则见 `docs/adr/0002-upstream-defect-handling.md`：默认停在 L1（配置绕行），
+**21. TASK-0004 端到端（需求 → 任务 → 补丁 → PR），2026-12-06**
+    - 链路：GitHub issue `chip-deep#7`（`agent:ready`）→ `intake.py` → `tasks/backlog/chip-deep/zhangguanglai-chip-deep-7.md`
+      → Manager 建 `task-4cbf8667653de4239c55a22b20ba8e3d` → Leader 派 `repo-analyst`（implement）/`verifier`（verify）
+      → 主任务 546s `completed`。
+    - **新发现（重要）**：Worker 执行会话里 `/workspace/chip-deep` 是**只读**的（`touch` → Permission denied；
+      会话结束后同一路径可写），repo-analyst 因此无法直接提交，改为产出任务产物：
+      `task-0004-intraday-degrade.patch`、`changed/**`、`result.md`、`test-report.md`（`agt task files list/get` 可取回）。
+      这是 DSH harness 的执行期工作区保护，不是卷权限问题。
+    - 收口：`agt task files get --artifact <id>` 取回 patch → 宿主 chip-deep 从 `origin/main` 建干净 worktree →
+      `git apply` → `python -m pytest tests -q` = **104 passed / 4 skipped** → 提交 `3de1449` →
+      **chip-deep PR #19**（+380/-13，2 文件）→ 三条 CI 全 success、mergeable。
+    - 工具缺口两处已修：`intake.py --link 7=task-…`（补登记已有任务，避免 `--pull --apply` 重复派发；
+      起因是 `--new-issue` 建的 issue 没进 backlog）；`repo_sync.py` 在 worker 写 `/workspace/.repo-sync/<name>.head`，
+      `repo_bridge.py` 用它当 diff 基线（原来 `git diff origin/main` 把工作区检出的 `ai/task-0003-*` 分支旧提交
+      也算进补丁，导致 9 文件 / 585 行超出阈值）。
+    - backlog：issue#7 `done` 并已关联任务、issue 已回写评论；issue#6 演示条目 `dropped`。
+    - 注意：平台任务 `completed` ≠ 代码已合并；PR #19 仍待人工合并。
+
+22. **⑤ 的修复（L2 补丁，已灰度到 dev-lead，尚未闭环）**
+    - 产物：`patches/` 三片补丁 + 自建镜像 `agentteams-harness-deepseek:v1.2.9-p5`
+      （digest `sha256:f24cc13083c0cde1789936fb4f619195c1ac6e0c7f05ffa9abd0b14e99c4bb23`），
+      已用 `agt update worker --name dev-lead --image …:v1.2.9-p5` 灰度到单个 Worker。
+    - 0001：`recover_message` 的 `verify` 分支从「静默 return」改为记 `matrix.verify_abandoned`
+      后放弃该 execution；0002：claim 报 `worker runtime state changed` 的陈旧 execution
+      在本 boot 内跳过；0003：checkpoint 不承认的消息（`not admitted` / `work requires delivery
+      or verification`）就地 `message_cancel` 并记 `matrix.poisoned_message_abandoned`。
+    - 灰度后实测：`matrix.verify_abandoned` 与 `matrix.poisoned_message_abandoned` 均按预期触发，
+      房间不再被同一条事件永久占住（修复前每 5 秒重派、日志零痕迹）。
+    - **未闭环**：controller 仍把已终态的 execution 留在 `pending`（回复
+      `{"message":"message execution is terminal"}` 与 `worker runtime state changed`），
+      补丁只能逐条放弃、不能推动队列整体前进；「个人房间发一条消息 → Leader 回 pong」仍未做到。
+      真正闭环需要 controller 在 reclaim 时释放陈旧 pending（上游改动，超出 L2 边界），
+      或提供管理员级的 matrix 状态重置入口。
+    - 回滚：`agt update worker --name dev-lead --image …/agentteams-harness-deepseek:v1.2.9`。
+    - 到期日：2027-03-06（见 `versions/platform.lock.yaml` 的 `spec.patches`）。
+
+以上第 7–22 条的处置原则见 `docs/adr/0002-upstream-defect-handling.md`：默认停在 L1（配置绕行），
 L2（补丁）只给 `prepare-skills` 竞态与「跳过分支加一行 trace」留了口子。上游 issue 草稿现有 5 份
 （新增 `agentteams-03-ingested-inputs-never-dispatched.md`），均**尚未提交**，在 `docs/upstream-issues/`
 （清单见该目录 README）；提交后要把 issue 链接补回本表第 7–10 条。
@@ -804,7 +840,7 @@ P2 的当前入口是“S-001 闭环不通过”（见 §7 P2.2 与 §6.1 第 7�
 
 ```text
 D:\MyWorkspace\agent-platform\
-  docs\architecture.md                        # 从上到下的架构总览（任务路径/断点/速查）
+  docs\architecture.md                        # 从上到下的架构总览（仓间交互/R0–R8 交付流程/断点/速查）
   docs\upstream-issues\                       # 上游缺陷草稿（agentteams-01..03、dsh-01..02）
   docs\adr\0001-four-plane-architecture.md
   docs\adr\0002-upstream-defect-handling.md

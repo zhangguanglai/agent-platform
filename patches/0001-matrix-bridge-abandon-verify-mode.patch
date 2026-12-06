@@ -1,0 +1,29 @@
+diff --git a/opt/agentteams/scripts/matrix_bridge.py b/opt/agentteams/scripts/matrix_bridge.py
+index d71a5cc..f88a8ec 100644
+--- a/opt/agentteams/scripts/matrix_bridge.py
++++ b/opt/agentteams/scripts/matrix_bridge.py
+@@ -872,7 +872,24 @@ def recover_message(client, matrix, sessions, source, own, agents, worker, works
+     mode, identity = claim["recovery"], claim["identity"]
+     if mode == "deliver":
+         return deliver_managed_message(client, matrix, claim, source, own, agents)
++    if mode == "verify":
++        # 未知副作用被围栏：平台不会给出 resume，静默 return 会让该事件永久占住
++        # 房间的派发位。记录后放弃这次 execution，让队列继续前进。
++        # 文件上传的 txn id 由 key + ":file:" + call id 决定，重复投递会被
++        # Matrix 去重，所以放弃重来不会造成重复副作用。
++        operation = (claim.get("execution") or {}).get("checkpoint", {}).get("operation") or {}
++        trace_event("matrix.verify_abandoned", room_id=source["room_id"],
++                    event_id=source["event_id"], operation=operation.get("id", ""),
++                    operation_state=operation.get("state", ""))
++        try:
++            matrix.message_cancel(identity)
++        except Exception as error:  # 取消失败也不能卡住整个房间
++            trace_event("matrix.verify_abandon_failed", room_id=source["room_id"],
++                        event_id=source["event_id"], error=str(error)[:512])
++        return
+     if mode != "resume":
++        trace_event("matrix.recovery_skipped", room_id=source["room_id"],
++                    event_id=source["event_id"], mode=mode)
+         return
+     work = {"kind": "message", "event_key": key}
+     view = sessions.load(work)

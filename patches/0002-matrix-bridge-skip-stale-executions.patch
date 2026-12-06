@@ -1,0 +1,49 @@
+diff --git a/opt/agentteams/scripts/matrix_bridge.py b/opt/agentteams/scripts/matrix_bridge.py
+index f88a8ec..ef073ae 100644
+--- a/opt/agentteams/scripts/matrix_bridge.py
++++ b/opt/agentteams/scripts/matrix_bridge.py
+@@ -38,6 +38,10 @@ except ImportError:
+     def trace_event(*args, **kwargs):
+         pass  # Standalone packages can run without container logging.
+ 
++# 上一代进程创建的 execution 无法被本进程认领（worker runtime state changed），
++# 记下来在本 boot 内跳过，避免它永久占住房间的派发位。
++STALE_EXECUTIONS: set[str] = set()
++
+ 
+ def required_env(name: str) -> str:
+     value = os.getenv(name, "").strip()
+@@ -868,7 +872,15 @@ def recover_message(client, matrix, sessions, source, own, agents, worker, works
+     from worker_matrix_raw import raw_room_history, require_unencrypted_room
+ 
+     key = source["source_key"]
+-    claim = matrix.message_claim(key)
++    try:
++        claim = matrix.message_claim(key)
++    except RecoveryConflict as error:
++        if "runtime state changed" not in str(error):
++            raise
++        STALE_EXECUTIONS.add(key)
++        trace_event("matrix.stale_execution_skipped", room_id=source["room_id"],
++                    event_id=source["event_id"])
++        return
+     mode, identity = claim["recovery"], claim["identity"]
+     if mode == "deliver":
+         return deliver_managed_message(client, matrix, claim, source, own, agents)
+@@ -884,6 +896,7 @@ def recover_message(client, matrix, sessions, source, own, agents, worker, works
+         try:
+             matrix.message_cancel(identity)
+         except Exception as error:  # 取消失败也不能卡住整个房间
++            STALE_EXECUTIONS.add(key)
+             trace_event("matrix.verify_abandon_failed", room_id=source["room_id"],
+                         event_id=source["event_id"], error=str(error)[:512])
+         return
+@@ -1343,6 +1356,8 @@ def run_managed_worker(client, worker, runtime_path, workspace, timeout, own, st
+                         break
+                     room = source["room_id"]
+                     if source["intent"] == "message" and room not in running:
++                        if source.get("source_key") in STALE_EXECUTIONS:
++                            continue
+                         start_room(room, run_message, source)
+                 stop.wait(0.05)
+             except (ValueError, OSError, RuntimeError, subprocess.SubprocessError) as error:

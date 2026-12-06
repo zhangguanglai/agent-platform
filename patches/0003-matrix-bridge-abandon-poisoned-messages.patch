@@ -1,0 +1,29 @@
+diff --git a/opt/agentteams/scripts/matrix_bridge.py b/opt/agentteams/scripts/matrix_bridge.py
+index ef073ae..fbb1b1a 100644
+--- a/opt/agentteams/scripts/matrix_bridge.py
++++ b/opt/agentteams/scripts/matrix_bridge.py
+@@ -1294,7 +1294,23 @@ def run_managed_worker(client, worker, runtime_path, workspace, timeout, own, st
+             try:
+                 target(*args)
+             except Exception as error:
+-                trace_event("inference.interrupted", room_id=room, error=str(error)[:1024])
++                text = str(error)[:1024]
++                trace_event("inference.interrupted", room_id=room, error=text)
++                # checkpoint 不承认这条消息（上一代 run 留下未验证的 operation 或
++                # 未投递的结果）时，反复重派只会空转。就地取消这次 execution，
++                # 让房间继续处理后续消息；需要重做的内容由人工或上游重新投递。
++                if target is run_message and args and (
++                        "not admitted" in text or "work requires delivery or verification" in text):
++                    source = args[0]
++                    STALE_EXECUTIONS.add(source["source_key"])
++                    try:
++                        abandoned = matrix.message_claim(source["source_key"])
++                        matrix.message_cancel(abandoned["identity"])
++                        trace_event("matrix.poisoned_message_abandoned", room_id=room,
++                                    event_id=source["event_id"], error=text[:256])
++                    except Exception as cancel_error:
++                        trace_event("matrix.poisoned_abandon_failed", room_id=room,
++                                    event_id=source["event_id"], error=str(cancel_error)[:256])
+ 
+         thread = threading.Thread(target=execute)
+         thread.start()
