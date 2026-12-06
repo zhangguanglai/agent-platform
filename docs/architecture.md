@@ -104,25 +104,35 @@
 sequenceDiagram
     autonumber
     actor H as 人（rd-owner）
+    participant GH as GitHub Issues（chip-deep）
+    participant I as 宿主 intake.py / backlog
     participant M as Manager 容器
     participant K as controller
     participant L as dev-lead
     participant W as worker（如 python-dev）
     participant B as 宿主 repo_bridge.py
     participant R as 业务仓 chip-deep
+    participant CI as 业务仓 CI
 
-    H->>M: 在 Manager 房间说需求（Matrix）
-    M->>K: mcp task create → 主任务
+    H->>GH: 建 issue（agent-task 模板：TASK-ID/目标/范围/验收/风险）
+    H->>I: python scripts/intake.py --pull --apply（打 agent:ready）
+    I->>I: 写 tasks/backlog/<app>/backlog.json + spec.md
+    I->>M: Matrix 发送结构化需求（含任务 ID 与验收）
+    M->>K: mcp task create → 主任务 task-<hex>
     K-->>L: handoff queued（runtime/task 通知）
     Note over K,L: 最脆的一跳：queued 可能永远不变 delivered（§9-⑤）
     L->>K: task plan 拆 DAG，节点 assigned
     K-->>W: 派发（实测不会唤醒 Sleeping worker，§9-①）
-    W->>W: DSH run：读 /workspace 仓副本、跑 pytest、产 diff
+    W->>W: DSH run：读 /workspace 仓副本、跑 pytest、产 diff、写证据
     W-->>B: 宿主 docker exec 抽 patch（worker 无凭据）
-    B->>B: 守卫：≤3 文件、≤400 行、禁 data/.env/*.db
-    B->>R: apply → commit on ai/task branch → push → PR
-    R-->>H: PR + CI 状态
-    H->>R: 人类合并（G6）
+    B->>B: 守卫 R4：≤3 文件、≤400 行、禁 data/.env/*.db/密钥
+    B->>R: apply → commit on ai/<task> → push → 开 PR
+    R->>CI: 触发流水线（语法/单测/静态检查）
+    CI-->>H: checks 全绿（R5）
+    H->>R: 人类复核 + 合并（G6）
+    H->>I: python scripts/intake.py --status --comment
+    I->>GH: 评论任务号 + 状态回写（R8 审计线闭合）
+    Note over H,R: 发布（G7）是人的动作，Agent 无发布权限
 ```
 
 配置仓只出现在链路 1 与“本仓 → GitHub”（改 `profiles/` → render → apply → PR），
@@ -172,6 +182,56 @@ sequenceDiagram
 **判断"卡在哪"的入口**：任务表看状态（`agt task get`），房间看消息（Matrix 房间历史），
 Trace 看模型/工具（Langfuse），日志看环境错误（`docker logs agentteams-worker-<name>`）。
 四者顺序不能反——先状态，再事件，再推理，最后环境。
+
+### 4.1 企业级交付流程（R0–R8：从需求池到发布）
+
+上面那张表是“一条任务在平台内部怎么走”。企业里跑一条需求，还要有**需求池、门禁、审计线、回滚路径**。
+本仓把它们固化成 9 个阶段；每个阶段的产物都是可核对的文件或记录，而不是“某人说做完了”。
+
+| 阶段 | 入口 / 触发 | 谁负责 | 产物（证据） | 门禁 | 不通过时回到 |
+|:--|:--|:--|:--|:--|:--|
+| **R0 需求入池** | GitHub Issue（`agent-task` 模板，必填 任务 ID / 目标 / 范围 / 验收 / 风险） | 需求方 | `tasks/backlog/<app>/backlog.json` + 每号一份 `spec.md` | 无 `### 验收标准` 不得入池；`agent:hold` 一票阻断 | 退回需求方补验收 |
+| **R1 派发** | `python scripts/intake.py --pull --apply` | 平台 | backlog `state=dispatched`、`task_id` 回填 | `closure_watch.py` 不得报 `undelivered` | 唤醒 Leader 后重发 |
+| **R2 拆解** | Leader `task plan` 出 DAG | Team Leader | `exec-<hex>` 节点 + `overview` | 每个节点必须有独立验收；单任务 ≤3 模块 | Leader 重拆 |
+| **R3 执行** | 节点派给 Worker | Worker | 分支 `ai/<task-id>-<slug>`、`progress.md`、`test-report.md`、diff | `pytest` 全绿；`git status` 干净；不碰 `data/` | 返工，最多 2 次 |
+| **R4 交付** | `python scripts/repo_bridge.py --apply --pr` | 宿主脚本 + 人 | `evals/results/bridge-*.json`、业务仓 PR | ≤3 文件 / ≤400 行 / 禁 `data/`、`.env`、`*.db`、密钥 | 收窄改动重出 patch |
+| **R5 复核** | 业务仓 CI + `code-reviewer` + `verifier` | CI / 评审者 | `review.md`、CI checks 全绿、独立复跑记录 | CI 红 = 不合并；评审只读不得改代码 | 回 R3 |
+| **R6 合并** | 人类批准（**G6**） | 人 | merge commit | 分支保护：`main` 只接 PR | 关 PR 或返工 |
+| **R7 发布** | 人类执行（**G7**） | 人 | release 记录 | Agent 无发布权限；保留 N-1 | 回滚到 N-1 |
+| **R8 回溯** | `intake.py --status --comment` | 平台 | issue 评论（带任务号）、backlog 状态、trace | 状态必须与 `agt task get` 一致 | 对账后修正 |
+
+```mermaid
+flowchart LR
+    A["R0 Issue 入池<br/>agent-task + 验收"] --> B["R1 intake 派发<br/>backlog→Manager"]
+    B --> C["R2 Leader 拆 DAG"]
+    C --> D["R3 Worker 执行<br/>/workspace + pytest"]
+    D --> E{"R4 守卫<br/>≤3 文件 ≤400 行<br/>无数据/密钥"}
+    E -->|拒绝| D
+    E -->|通过| F["R4 repo_bridge<br/>PR 到业务仓"]
+    F --> G{"R5 CI + 评审"}
+    G -->|失败| D
+    G -->|通过| H{"R6 人类合并<br/>分支保护"}
+    H -->|批准| I["R7 人类发布<br/>保留 N-1"]
+    H -->|驳回| D
+    I --> J["R8 状态回写 issue<br/>backlog=trace=任务表一致"]
+```
+
+**三条审计线**，用 `TASK-xxxx` 串起来，任何一条断了都说明流程被绕过：
+
+| 线 | 载体 | 能回答的问题 |
+|:--|:--|:--|
+| 需求线 | GitHub Issue → `tasks/backlog/<app>/` | 这个需求谁提的、验收是什么、当前什么状态 |
+| 执行线 | `agt task get` → Langfuse trace → 容器日志 | 谁在跑、跑了多久、卡在哪一层 |
+| 交付线 | `ai/**` 分支 → PR → CI → merge commit → release | 改了哪几行、谁批的、什么时候进的 `main` |
+
+**回滚矩阵**（每层都有自己的退路，不必等到最后才想）：
+
+| 改了什么 | 怎么回 | 影响面 |
+|:--|:--|:--|
+| 配置（`profiles/`） | `git revert` → `render.py` → `agt apply` → `sleep`/`wake` | 只影响 Team/Worker 行为 |
+| 平台版本（`platform.lock.yaml`） | 改回上一版 digest → 一次只升一个平面 | 控制面/执行面 |
+| 业务代码 | revert PR / 新 PR | 业务仓 `main` |
+| 已发布版本 | 回滚到 N-1 release | 生产 |
 
 ---
 
@@ -307,8 +367,12 @@ docker exec -i agentteams-controller agt get teams
 docker exec -i agentteams-controller agt task get <task-id> --team chipdeep-squad
 
 # 卡住排查（只读）
-python scripts/closure_watch.py              # 任务级：sleeping / turn_failed / no_progress / undelivered
+python scripts/closure_watch.py              # 任务级：sleeping / turn_failed / suspended / undelivered
 python scripts/dispatch_probe.py             # bridge 级：pending 里哪些从未被领取
+
+# 需求入口（GitHub Issues → backlog → Manager）
+python scripts/intake.py --pull --apply      # 拉 agent:ready 的 issue，写 backlog 并派发
+python scripts/intake.py --status --comment  # 用平台任务状态回填 backlog，并把任务号写回 issue
 
 # 追踪
 docker exec -i agentteams-controller agt tracing list --team chipdeep-squad --limit 10
@@ -331,6 +395,8 @@ python scripts/git_push.py --branch ai/<change> --create --pr
 ## 12. 现状边界（诚实版）
 
 - 配置面 **🟢 完整**：lock + render + 三道门禁 + ADR + runbook，且门禁能自证会失败。
+- 需求面 **🟢 可用**：GitHub Issue（`agent-task` 表单）→ `intake.py` → `tasks/backlog/<app>/` → Manager，
+  已用真实 issue 跑通（chip-deep#7 / TASK-0004 → 主任务 `task-da419114…`，R0→R1 通）。
 - 控制面 **🟢 可用**：3 常驻 + 5 按需，Manager 已切 DSH 且 `ready=true`，trace 链路通。
 - 执行面 **🟡 半通**：能派发、能执行、能产出证据；**Leader 收口与节点回写不稳**（§9 ④⑤）。这是当前唯一的主线缺陷。
 - 业务面 **🟡 冻结**：chip-deep 处于冻结窗口，只有 `ai/task-0003-path-authority` 一条历史分支；tradingagents 尚未接入。
