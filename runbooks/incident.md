@@ -41,6 +41,7 @@ docker exec agentteams-controller sh -c "agt get workers -o json" | Out-File -En
 | Worker 一启动就 `refusing to replace unmarked skill directory` | 同一秒两次推理，skill 目录被并发删除重建 | `sleep`→`wake` 重试一次；禁止 wake 后立刻重发消息，串行化 |
 | Leader 报 `Message is not admitted for normal inference or tools` | DSH 会话恢复时工具集不一致 | 不要重发原消息；`agt worker sleep` → `wake`，让它重读任务 |
 | 节点已执行完但状态不动、下游不触发 | 任务状态回写丢失（上游） | 记录 exec id 与日志时间，人工推进节点；按 ADR-0002 走上游 |
+| 节点 `in_progress`，worker 日志停在 `inference.begin`、之后无任何工具事件 | 单次推理静默挂起（TASK-0006 在 python-dev 上实测 12 分钟） | `python scripts/closure_watch.py` 会报 `suspended`；处置是 `agt task cancel` 后重派，**重启 worker 不会自愈** |
 | 节点提交 `BLOCKED`：报告说仓库不存在 / `No module named pytest` / `github.com:443` 超时 | Worker 容器里没有业务仓 / 无出网 / 工具链缺失 | 见 §6「任务 BLOCKED 先查环境三连」；**不要重试节点**，结果一样 |
 
 > 上表后四行是 2026-12-05 S-001 实跑新增。处置原则见 `docs/adr/0002-upstream-defect-handling.md`

@@ -18,10 +18,11 @@ python scripts/smoke.py               # 静态 + 平台活体冒烟
 python scripts/smoke.py --offline     # 只跑静态部分（无 Docker 时）
 python scripts/build_skills.py --check     # 技能包与 skills.lock.yaml 是否一致
 python scripts/selftest.py            # 反证：故意改坏配置，确认上面的门禁真的会 FAIL
+python scripts/test_closure_watch.py  # 纯函数回归：推理挂起/无活动/正常长推理的判定边界
 python scripts/smoke_task.py          # S-001 派发冒烟（默认 dry-run，只打印将要发什么）
 python scripts/smoke_task.py --apply  # 真派发：以 admin 身份给 Manager 房间发只读任务并等结果
 python scripts/git_push.py origin main --dry-run   # 先看会推什么（token 从 $env:GITHUB_PAT 取）
-python scripts/closure_watch.py         # 只读：列出平台侧卡住的任务/节点/未投递的 handoff
+python scripts/closure_watch.py         # 只读：列出卡住的任务/节点/未投递 handoff/推理挂起（--suspend-window 默认 10 分钟）
 python scripts/dispatch_probe.py --worker dev-lead   # 只读：worker 里“已接收但从未派发”的 Matrix 输入
 python scripts/repo_sync.py --repo D:\MyWorkspace\chip-deep --workers all --pytest   # 把业务仓副本 + pytest 送进 worker
 python scripts/repo_sync.py --workers all --status   # 只查各 worker 的仓库与 pytest 状态

@@ -531,7 +531,23 @@ python scripts/smoke.py
     - 文档：`runbooks/incident.md` 新增 §8「Worker 产出的改动怎么交回业务仓」；
       `README.md` 脚本清单加 `repo_bridge.py`。
 
-以上第 7–18 条的处置原则见 `docs/adr/0002-upstream-defect-handling.md`：默认停在 L1（配置绕行），
+19. **`closure_watch.py` 新增 `suspended` 分类：识别「推理挂起」**（2026-12-06 09:45–10:05）
+    - 现象：TASK-0006 首次派给 `python-dev` 后，`inference.begin`（01:19:44Z）之后**零工具事件**，
+      进程活着、CPU 1%、容器 Running，任何现有分类都发现不了（`turn_failed` 没有错误、
+      `no_progress` 只看节点年龄、`undelivered` 只看 room/handoff）。
+    - 判定：取该 worker 最近窗口内**最后一次** `inference.begin`，若其后既无 `tool.begin` 也无
+      `inference.end`，且已静默 ≥ `--suspend-window`（默认 10 分钟）→ `suspended`，并报出
+      `quiet since … (Nm after inference.begin, no tool call)`。
+    - 同时收紧 `no_progress`：现在要求「最近一次活动事件距今也 ≥ `--min-age`」，避免把正常的长推理误报。
+    - 真实日志验证：`python-dev` 6 小时日志里 `begin 2026-12-06T01:19:44 follow_events=0`，
+      新检测器对它是 `suspended_now=True`（静默 24.3 分钟）；另三名 worker 均判为正常。
+    - 纯函数级回归脚本 `.tmp/test_suspended.py`（不入库）覆盖 10 个用例（静默/有工具/窗口内/
+      二次 begin/已结束/无 begin/终态节点）全部 PASS；`closure_watch.py` 实跑仍正常输出
+      （当前只有 `task-09b292aeb4df6` 的 `undelivered`）。
+    - 文档：`runbooks/incident.md` 症状表新增一行（`inference.begin` 后无工具事件 → `suspended`，
+      处置是 cancel + 重派，不要只重启）；`README.md` 的 `closure_watch.py` 行补 `--suspend-window`。
+
+以上第 7–19 条的处置原则见 `docs/adr/0002-upstream-defect-handling.md`：默认停在 L1（配置绕行），
 L2（补丁）只给 `prepare-skills` 竞态与「跳过分支加一行 trace」留了口子。上游 issue 草稿现有 5 份
 （新增 `agentteams-03-ingested-inputs-never-dispatched.md`），均**尚未提交**，在 `docs/upstream-issues/`
 （清单见该目录 README）；提交后要把 issue 链接补回本表第 7–10 条。
