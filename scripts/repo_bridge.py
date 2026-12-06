@@ -60,7 +60,12 @@ def docker(*args: str, timeout: int = 300) -> subprocess.CompletedProcess[bytes]
 def extract_patch(worker: str, repo: str, check: Checks) -> bytes:
     script = (
         f"cd {repo} && git add -A -N >/dev/null 2>&1; "
-        "base=$(git rev-parse --verify -q origin/main || git rev-parse HEAD); "
+        # 基线优先用 repo_sync 记录的快照 SHA：worker 工作区可能检出的是一条
+        # 长期分支（如 ai/task-0003-*），直接 diff origin/main 会把分支历史里
+        # 与本次任务无关的提交一起算进补丁。
+        f"base=$(cat /workspace/.repo-sync/{Path(repo).name}.head 2>/dev/null || true); "
+        f"if [ -z \"$base\" ] || ! git cat-file -e \"$base^{{commit}}\" 2>/dev/null; then "
+        f"base=$(git rev-parse --verify -q origin/main || git rev-parse HEAD); fi; "
         'git diff "$base" --binary --no-color'
     )
     res = docker("exec", worker, "sh", "-c", script, timeout=180)
