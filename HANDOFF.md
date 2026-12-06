@@ -652,7 +652,31 @@ python scripts/smoke.py
     - 结论：**派发 → 执行 → 提交 → 主任务收口**这条链在 p6 + 沙箱播种下成立；R0–R5 可用。
     - 已知边界：播种只覆盖仓库与 pytest；`data/` 被排除，涉及行情数据的任务仍需另行挂载。
 
-以上第 7–26 条的处置原则见 `docs/adr/0002-upstream-defect-handling.md`：默认停在 L1（配置绕行），
+27. **S-001 变成一条命令（2026-12-06 19:53）：播种内建进 `smoke_task.py`（#22 关闭）**
+    - `smoke_task.py --apply` 现在自己起 `watch_task_sandbox.py`（`--no-seed` 可关，`--seed-repo` 可换仓，
+      `--no-seed-pytest` 只播仓库），任务结束时停掉看护并把它播种过的 exec id 写进证据的 `seeding` 字段。
+    - 修掉一个竞态：执行目录先出现、`workspace/` 后创建，原来 `test -d` 失败即放弃；现在 `mkdir -p`
+      自己建、失败不标记已播种并在下一轮重试；同时修 `repo_sync` 的 head 打印（`tee` 把 stdout 吞了，显示 `@ ?`）。
+    - 实测：`task-cad34dc040eb60bf2067a2d9005d5b7c` → 19:50:21 节点 in_progress → 19:52:10 completed →
+      19:52:57 主任务 **completed**；证据 `evals/results/S-001-20261206T115257Z.json`
+      （`seeding.exec_ids` 5 个、`has_40hex_sha=true`）。
+    - 日常用法：`python scripts/smoke_task.py --apply`，其它参数都不用加。
+
+28. **配置仓自己也能进沙箱；本仓 issue 不再误派（2026-12-06 20:10）**
+    - `repo_sync.py` 新增 `--deps "pytest,pyyaml"`（默认仍是 `pytest`），`DEFAULT_EXCLUDES` 增加
+      `backups`、`releases`——否则 129MB 的备份会把 tarball 撑大（实测降到 8s 内、几十 MB）。
+    - 实测把本仓种进一个执行沙箱：`--repo D:\MyWorkspace\agent-platform --name agent-platform
+      --exec exec-37060f19b00… --pytest --deps "pytest,pyyaml"` → 沙箱内 `render.py --check`
+      `PASS: 0 error(s)`、`smoke.py --offline` `RESULT OK`、`git log -1` 正常。
+    - `repo_bridge.py --worker-repo <沙箱>/agent-platform` 抽取正常（198B/1 文件，守卫 PASS）。
+      **注意**：pyyaml 必须下载 manylinux 轮子（`--platform manylinux2014_x86_64 --python-version 3.11`），
+      宿主下载的 `win_amd64` 轮子装不进容器。
+    - `intake.py` 新增 `agent:local` 标签：登记 backlog、生成 spec，但**永不派发**（`local: 不派发（宿主执行）`）。
+      起因是 `--pull --apply` 一次把 #23/#24（改本仓脚本）派了出去，Manager 真建了任务
+      （`task-80c11900…`、`task-76841afe…`），只能取消——本仓改动应当在宿主执行。
+      两个 issue 已改打 `agent:local`，backlog 状态回 `queued`。
+
+以上第 7–28 条的处置原则见 `docs/adr/0002-upstream-defect-handling.md`：默认停在 L1（配置绕行），
 L2（补丁）只给 `prepare-skills` 竞态与「跳过分支加一行 trace」留了口子。上游 issue 草稿现有 5 份
 （新增 `agentteams-03-ingested-inputs-never-dispatched.md`），均**尚未提交**，在 `docs/upstream-issues/`
 （清单见该目录 README）；提交后要把 issue 链接补回本表第 7–10 条。

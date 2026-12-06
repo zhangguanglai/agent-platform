@@ -46,6 +46,7 @@ CONTROLLER = "agentteams-controller"
 READY_LABEL = "agent:ready"
 HOLD_LABEL = "agent:hold"
 DONE_LABEL = "agent:done"
+LOCAL_LABEL = "agent:local"
 MAX_SPEC_CHARS = 1600
 STATES = ("queued", "dispatched", "in_progress", "done", "blocked", "dropped")
 
@@ -366,6 +367,7 @@ def upsert(store: dict, issue: dict, owner: str, name: str, app: str) -> tuple[s
         "url": issue.get("html_url") or "",
         "state": merged.get("state") or "queued",
         "labels": sorted(labels),
+        "local": LOCAL_LABEL in labels,
         "github_updated_at": incoming_updated,
         "updated_at": incoming_updated or now_iso(),
         "spec": str(spec_path(app, key).relative_to(ROOT)).replace("\\", "/"),
@@ -500,6 +502,12 @@ def pull(args, token: str, owner: str, name: str) -> int:
         directory.parent.mkdir(parents=True, exist_ok=True)
         directory.write_text(render_spec(issue, owner, name, app), encoding="utf-8")
         print(f"  - {key} {action}: {item.get('title', '')[:40]} → {item.get('spec')}")
+        if item.get("local"):
+            # 宿主侧执行的需求（比如改本仓脚本）：登记进 backlog，但永远不发给平台。
+            if item.get("state") == "queued":
+                item["note"] = "local: 由宿主执行，不派发给平台"
+            print("    local: 不派发（宿主执行）")
+            continue
         if action in ("new", "dispatch") and args.apply:
             if not room:
                 room = manager_room()
