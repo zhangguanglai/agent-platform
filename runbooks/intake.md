@@ -24,8 +24,12 @@ backlog 状态回填 + 任务号回写 issue
 | `agent:ready` | 允许进入本流程。**必须由人打**，脚本不自动打标签 |
 | `agent:hold` | 优先于 `agent:ready`：带此标签一律不派发，backlog 记为 `blocked` |
 | `agent:done` | 归档：backlog 记为 `done`，不再派发 |
+| `agent:local` | 宿主侧执行：照常登记 backlog，但**永不派发**给平台 |
 
 没有 `agent:ready` 的 issue 永远不会被处理——这是「人受理」，不是「自动派发」。
+
+`agent:local` 用于「改本仓脚本/配置」这类任务：Worker 的沙箱里没有 platform 仓，
+派过去只会得到一条 BLOCKED。这类 issue 由宿主执行，PR 仍走 `ai/**` 分支审批。
 
 ## 命令
 

@@ -1,6 +1,6 @@
 {
   "app": "platform",
-  "updated_at": "2026-12-06T11:27:44+00:00",
+  "updated_at": "2026-12-06T12:06:14+00:00",
   "items": {
     "zhangguanglai/agent-platform#24": {
       "key": "zhangguanglai/agent-platform#24",
@@ -10,11 +10,15 @@
       "state": "queued",
       "labels": [
         "agent-task",
+        "agent:local",
         "agent:ready"
       ],
-      "github_updated_at": "2026-12-06T11:27:37Z",
-      "updated_at": "2026-12-06T11:27:37Z",
-      "spec": "tasks/backlog/platform/zhangguanglai-agent-platform-24.md"
+      "github_updated_at": "2026-12-06T12:06:01Z",
+      "updated_at": "2026-12-06T12:06:01Z",
+      "spec": "tasks/backlog/platform/zhangguanglai-agent-platform-24.md",
+      "dispatched_at": null,
+      "local": true,
+      "note": "local: 由宿主执行，不派发给平台"
     },
     "zhangguanglai/agent-platform#23": {
       "key": "zhangguanglai/agent-platform#23",
@@ -24,11 +28,15 @@
       "state": "queued",
       "labels": [
         "agent-task",
+        "agent:local",
         "agent:ready"
       ],
-      "github_updated_at": "2026-12-06T11:27:36Z",
-      "updated_at": "2026-12-06T11:27:36Z",
-      "spec": "tasks/backlog/platform/zhangguanglai-agent-platform-23.md"
+      "github_updated_at": "2026-12-06T12:05:59Z",
+      "updated_at": "2026-12-06T12:05:59Z",
+      "spec": "tasks/backlog/platform/zhangguanglai-agent-platform-23.md",
+      "dispatched_at": null,
+      "local": true,
+      "note": "local: 由宿主执行，不派发给平台"
     },
     "zhangguanglai/agent-platform#22": {
       "key": "zhangguanglai/agent-platform#22",

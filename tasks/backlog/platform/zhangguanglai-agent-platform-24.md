@@ -3,8 +3,8 @@
 - 来源：zhangguanglai/agent-platform#24 — https://github.com/zhangguanglai/agent-platform/issues/24
 - 任务 ID：（未指定，需在 issue 里用 TASK-xxxx 补齐）
 - 提出者：zhangguanglai
-- 标签：agent-task, agent:ready
-- 进入时间：2026-12-06T11:27:44+00:00
+- 标签：agent-task, agent:ready, agent:local
+- 进入时间：2026-12-06T12:06:14+00:00
 
 ## 目标
 

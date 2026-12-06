@@ -42,6 +42,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_EXCLUDES = (
     "data",
+    "backups",
+    "releases",
     ".tmp",
     ".memsearch",
     ".pytest_cache",
@@ -56,6 +58,7 @@ DEFAULT_EXCLUDES = (
 WORKER_PREFIX = "agentteams-worker-"
 PYLIBS = "/opt/pylibs"
 AGENT_FS = "/root/agentteams-fs/agents"
+DEFAULT_DEPS = ("pytest",)
 
 
 class Checks:
@@ -99,7 +102,8 @@ def pack_repo(repo: Path, name: str, excludes: tuple[str, ...]) -> Path:
 
 def _skip_heavy(info: tarfile.TarInfo) -> tarfile.TarInfo | None:
     parts = set(info.name.split("/"))
-    if parts & {"data", "__pycache__", ".pytest_cache", ".ruff_cache", "node_modules"}:
+    if parts & {"data", "backups", "releases", ".tmp",
+                "__pycache__", ".pytest_cache", ".ruff_cache", "node_modules"}:
         return None
     if info.name.endswith((".db", ".sqlite")):
         return None
@@ -131,7 +135,8 @@ def sync_worker(check: Checks, worker: str, tarball: Path, name: str, dest: str)
     check.ok(f"{worker}: {name} -> {dest}/{name}")
 
 
-def install_pytest(check: Checks, worker: str, wheels: Path) -> None:
+def install_pytest(check: Checks, worker: str, wheels: Path,
+                   deps: tuple[str, ...] = DEFAULT_DEPS) -> None:
     remote = "/tmp/wheels"
     docker("exec", worker, "sh", "-c", f"rm -rf {remote}")
     cp = docker("cp", str(wheels), f"{worker}:{remote}")
@@ -140,13 +145,13 @@ def install_pytest(check: Checks, worker: str, wheels: Path) -> None:
         return
     cmd = (
         f"python -m pip install --no-index --find-links {remote} "
-        f"--target {PYLIBS} pytest -q 2>&1 | tail -3"
+        f"--target {PYLIBS} {' '.join(deps)} -q 2>&1 | tail -3"
     )
     ex = docker("exec", worker, "sh", "-c", cmd, timeout=300)
     if ex.returncode != 0:
-        check.fail(f"{worker}: pytest install failed: {ex.stdout.strip()[:200]}")
+        check.fail(f"{worker}: deps install failed: {ex.stdout.strip()[:200]}")
         return
-    check.ok(f"{worker}: pytest -> {PYLIBS}")
+    check.ok(f"{worker}: {' '.join(deps)} -> {PYLIBS}")
 
 
 def agent_name(worker: str) -> str:
@@ -169,7 +174,7 @@ def locate_exec(check: Checks, exec_id: str, targets: list[str]) -> str | None:
 
 
 def sync_exec(check: Checks, worker: str, tarball: Path, name: str, exec_id: str,
-               wheels: Path | None = None) -> None:
+               wheels: Path | None = None, deps: tuple[str, ...] = DEFAULT_DEPS) -> None:
     """Seed the task sandbox (`shared/tasks/<exec>/workspace`) with the repo copy."""
     workspace = exec_workspace(worker, exec_id)
     remote = f"/tmp/{name}-{exec_id[:8]}.tar.gz"
@@ -205,13 +210,13 @@ def sync_exec(check: Checks, worker: str, tarball: Path, name: str, exec_id: str
         return
     cmd = (
         f"python -m pip install --no-index --find-links {remote_wheels} "
-        f"--target {workspace}/.pylibs pytest -q 2>&1 | tail -2; rm -rf {remote_wheels}"
+        f"--target {workspace}/.pylibs {' '.join(deps)} -q 2>&1 | tail -2; rm -rf {remote_wheels}"
     )
     ex = docker("exec", worker, "sh", "-c", cmd, timeout=300)
     if ex.returncode != 0:
-        check.fail(f"{worker}: pytest install failed: {ex.stdout.strip()[:200]}")
+        check.fail(f"{worker}: deps install failed: {ex.stdout.strip()[:200]}")
         return
-    check.ok(f"{worker}: pytest -> {workspace}/.pylibs (PYTHONPATH=./.pylibs)")
+    check.ok(f"{worker}: {' '.join(deps)} -> {workspace}/.pylibs (PYTHONPATH=./.pylibs)")
 
 
 def status(check: Checks, worker: str, name: str, dest: str) -> None:
@@ -235,7 +240,9 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--workers", default="all")
     parser.add_argument("--exec", dest="exec_ids", default="",
                         help="task execution id(s), comma separated; seeds the node sandbox")
-    parser.add_argument("--pytest", action="store_true", help="install pytest from .tmp/wheels")
+    parser.add_argument("--pytest", action="store_true", help="install test deps from .tmp/wheels")
+    parser.add_argument("--deps", default="",
+                        help="comma separated packages to install from .tmp/wheels (default: pytest)")
     parser.add_argument("--status", action="store_true", help="only report repo/pytest state")
     parser.add_argument("--keep", action="store_true", help="keep the packed tarball")
     args = parser.parse_args(argv)
@@ -267,8 +274,9 @@ def main(argv: list[str]) -> int:
     print(f"packed {name}: {size_mb:.1f} MB (data/, caches and db files excluded)")
 
     wheels = ROOT / ".tmp" / "wheels"
+    deps = tuple(part.strip() for part in args.deps.split(",") if part.strip()) or DEFAULT_DEPS
     if args.pytest and not wheels.is_dir():
-        print(f"[FAIL] wheels not found: {wheels} (run: python -m pip download pytest -d .tmp/wheels)")
+        print(f"[FAIL] wheels not found: {wheels} (run: python -m pip download {' '.join(deps)} -d .tmp/wheels)")
         return 1
 
     started = time.time()
@@ -277,13 +285,13 @@ def main(argv: list[str]) -> int:
             worker = locate_exec(check, exec_id, targets)
             if worker is None:
                 continue
-            sync_exec(check, worker, tarball, name, exec_id, wheels if args.pytest else None)
+            sync_exec(check, worker, tarball, name, exec_id, wheels if args.pytest else None, deps)
     else:
         for worker in targets:
             sync_worker(check, worker, tarball, name, args.dest)
             status(check, worker, name, args.dest)
             if args.pytest:
-                install_pytest(check, worker, wheels)
+                install_pytest(check, worker, wheels, deps)
                 status(check, worker, name, args.dest)
 
     if not args.keep:

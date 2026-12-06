@@ -29,6 +29,7 @@ python scripts/release_stale_pending.py --worker dev-lead --apply   # 清队列�
 python scripts/repo_sync.py --repo D:\MyWorkspace\chip-deep --workers all --pytest   # 把业务仓副本 + pytest 送进 worker
 python scripts/repo_sync.py --workers all --status   # 只查各 worker 的仓库与 pytest 状态
 python scripts/repo_sync.py --exec exec-abc123 --pytest   # 只给这一次执行的工作区播种（节点沙箱）
+python scripts/repo_sync.py --repo D:\MyWorkspace\agent-platform --name agent-platform --exec exec-abc123 --pytest --deps "pytest,pyyaml"   # 把平台仓也种进沙箱
 python scripts/watch_task_sandbox.py --pytest --interval 2   # 轮询新执行目录并自动播种（跑 S-001 时挂着）
 python scripts/repo_bridge.py --worker python-dev --task task-0006            # 抽 worker 侧改动（默认 dry-run）
 python scripts/repo_bridge.py --worker python-dev --task task-0006 --apply --pr   # 应用到宿主仓并开 PR
@@ -37,6 +38,7 @@ python scripts/intake.py --pull                 # 拉取带 agent:ready 标签�
 python scripts/intake.py --pull --apply --limit 3   # 真发：写 spec + 交给 Manager
 python scripts/intake.py --status --comment     # 用平台任务状态回填 backlog，并把任务号写回 issue
 python scripts/intake.py --new-issue tasks/requests/TASK-0004-intraday-silent-errors.md --apply   # 从本地需求稿直接建 issue
+# 改本仓的 issue 打 agent:local：登记 backlog 但不派发给 Worker（沙箱里没有 platform 仓）
 ```
 
 应用资源清单（先 Worker → Team → Human）：

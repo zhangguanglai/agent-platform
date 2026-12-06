@@ -662,7 +662,21 @@ python scripts/smoke.py
       （`seeding.exec_ids` 5 个、`has_40hex_sha=true`）。
     - 日常用法：`python scripts/smoke_task.py --apply`，其它参数都不用加。
 
-以上第 7–27 条的处置原则见 `docs/adr/0002-upstream-defect-handling.md`：默认停在 L1（配置绕行），
+28. **配置仓自己也能进沙箱；本仓 issue 不再误派（2026-12-06 20:10）**
+    - `repo_sync.py` 新增 `--deps "pytest,pyyaml"`（默认仍是 `pytest`），`DEFAULT_EXCLUDES` 增加
+      `backups`、`releases`——否则 129MB 的备份会把 tarball 撑大（实测降到 8s 内、几十 MB）。
+    - 实测把本仓种进一个执行沙箱：`--repo D:\MyWorkspace\agent-platform --name agent-platform
+      --exec exec-37060f19b00… --pytest --deps "pytest,pyyaml"` → 沙箱内 `render.py --check`
+      `PASS: 0 error(s)`、`smoke.py --offline` `RESULT OK`、`git log -1` 正常。
+    - `repo_bridge.py --worker-repo <沙箱>/agent-platform` 抽取正常（198B/1 文件，守卫 PASS）。
+      **注意**：pyyaml 必须下载 manylinux 轮子（`--platform manylinux2014_x86_64 --python-version 3.11`），
+      宿主下载的 `win_amd64` 轮子装不进容器。
+    - `intake.py` 新增 `agent:local` 标签：登记 backlog、生成 spec，但**永不派发**（`local: 不派发（宿主执行）`）。
+      起因是 `--pull --apply` 一次把 #23/#24（改本仓脚本）派了出去，Manager 真建了任务
+      （`task-80c11900…`、`task-76841afe…`），只能取消——本仓改动应当在宿主执行。
+      两个 issue 已改打 `agent:local`，backlog 状态回 `queued`。
+
+以上第 7–28 条的处置原则见 `docs/adr/0002-upstream-defect-handling.md`：默认停在 L1（配置绕行），
 L2（补丁）只给 `prepare-skills` 竞态与「跳过分支加一行 trace」留了口子。上游 issue 草稿现有 5 份
 （新增 `agentteams-03-ingested-inputs-never-dispatched.md`），均**尚未提交**，在 `docs/upstream-issues/`
 （清单见该目录 README）；提交后要把 issue 链接补回本表第 7–10 条。
