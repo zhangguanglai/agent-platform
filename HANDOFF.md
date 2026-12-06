@@ -610,7 +610,20 @@ python scripts/smoke.py
       顺序敏感的事务要在消息里带序号、避免并发灌入。
     - 操作手册：`runbooks/incident.md` §9 / §9.1；镜像与补丁清单：`patches/README.md`。
 
-以上第 7–23 条的处置原则见 `docs/adr/0002-upstream-defect-handling.md`：默认停在 L1（配置绕行），
+24. **S-001 在 p6 上仍差最后一步：节点执行完不提交（2026-12-06 16:00）**
+    - 环境：5 个 Worker 全部 p6，pending 未清理（dev-lead 11 条）。
+    - 链路前半段已恢复：Manager 建主任务 \	ask-2f96c8fb1e25fe721de10a0bb770eed7\ → **Leader 自己建 DAG**
+      （\collect\→repo-analyst、\erify\→verifier）→ task 房间 \!…ams.io:18080\ → collect \in_progress\。
+      对照 §6.1 第 23 条：此前这一步完全走不通，现在不需要手工注入 DAG。
+    - 卡点：repo-analyst 的 turn 正常结束（\inference.end exit_code=0\），但**没有调用 submit**，节点停在
+      \in_progress\；人工在它的个人房间催办一次，它又跑了 3 分钟推理，仍然没有 submit。
+    - 因此 \smoke_task.py --timeout 900\ 以 \erdict: timeout\ 结束，证据
+      \evals/results/S-001-20261206T080325Z.json\。
+    - 这是**新的、独立的**缺陷，与 ⑤ 的派发链路无关：派发侧已验证可用（探测消息 40 秒内回复 pong）。
+      下一步应确认 repo-analyst 的会话里任务工具是否可见/可用（看它 \sessions/session-task-*.jsonl\ 的工具清单），
+      再决定是改节点 spec（明确要求 submit）还是上报上游。
+
+以上第 7–24 条的处置原则见 `docs/adr/0002-upstream-defect-handling.md`：默认停在 L1（配置绕行），
 L2（补丁）只给 `prepare-skills` 竞态与「跳过分支加一行 trace」留了口子。上游 issue 草稿现有 5 份
 （新增 `agentteams-03-ingested-inputs-never-dispatched.md`），均**尚未提交**，在 `docs/upstream-issues/`
 （清单见该目录 README）；提交后要把 issue 链接补回本表第 7–10 条。
