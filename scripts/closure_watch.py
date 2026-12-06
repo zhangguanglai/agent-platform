@@ -14,9 +14,14 @@
 分类：
     sleeping     节点已分配，但目标 worker 处于 Sleeping（需要 `agt worker wake`）
     turn_failed  目标 worker 最近有 turn.failed / inference.failed
-    no_progress  节点 assigned 超阈值，worker 在跑但状态没动（疑似回写丢失）
+    suspended    节点在跑，但最后一次 `inference.begin` 之后既没有 `tool.begin`
+                 也没有 `inference.end`，已静默超过窗口（TASK-0006 的卡法）
+    no_progress  节点 assigned 超阈值，且 worker 最近没有任何活动事件（疑似回写丢失）
     stale        主任务 planned 超阈值，Leader 没有拆节点
     undelivered  主任务没有 room，且 handoff 一直停在 queued（消息从未送达 Leader）
+
+`suspended` 与 `no_progress` 的区别是「有没有在推理」：挂起时进程活着、日志停在
+`inference.begin`，重试不会自愈，只能 cancel + 重派；`no_progress` 则连事件都没有。
 
 `agt task get` 不返回创建时间，所以「多久没动」只能靠本地基线：脚本把首次见到的
 非终态任务记进状态文件（默认 `.tmp/closure_watch_state.json`，不入库），下次运行
@@ -40,6 +45,8 @@ MANAGER = "agentteams-manager"
 TERMINAL = {"completed", "failed", "cancelled", "canceled", "rejected", "accepted"}
 ACTIVE_NODE = {"assigned", "planning", "running", "in_progress"}
 FAIL_EVENTS = ("turn.failed", "inference.failed")
+ACTIVE_EVENTS = {"inference.begin", "inference.end", "tool.begin", "tool.end"}
+SUSPEND_MINUTES = 10.0
 LOG_WINDOW = "60m"
 MANAGER_EVENTS = {
     "message.received", "message.sent", "inference.begin", "inference.end",
@@ -68,24 +75,76 @@ def worker_phases() -> dict[str, str]:
     return {w["name"]: w.get("phase") for w in agt_json("get", "workers", "-o", "json")["workers"]}
 
 
-def worker_failures(name: str) -> list[str]:
-    """最近窗口内该 worker 的失败事件（最多 3 条）。"""
-    out = subprocess.run(
-        ["docker", "logs", f"agentteams-worker-{name}", "--since", LOG_WINDOW],
-        capture_output=True, text=True, encoding="utf-8", errors="replace",
-    ).stdout
-    found = []
-    for line in out.splitlines():
+def parse_events(text: str) -> list[dict]:
+    """从 `docker logs` 的混合输出里挑出 JSON 事件行。"""
+    events: list[dict] = []
+    for line in text.splitlines():
         idx = line.find("{")
         if idx < 0 or '"event"' not in line:
             continue
         try:
-            event = json.loads(line[idx:])
+            events.append(json.loads(line[idx:]))
         except ValueError:
             continue
+    return events
+
+
+def worker_events(name: str, since: str = LOG_WINDOW) -> list[dict]:
+    out = subprocess.run(
+        ["docker", "logs", f"agentteams-worker-{name}", "--since", since],
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+    ).stdout
+    return parse_events(out or "")
+
+
+def event_time(event: dict) -> datetime | None:
+    raw = event.get("timestamp") or ""
+    try:
+        return datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def worker_failures(name: str) -> list[str]:
+    """最近窗口内该 worker 的失败事件（最多 3 条）。"""
+    found = []
+    for event in worker_events(name):
         if event.get("event") in FAIL_EVENTS:
-            found.append(f"{event.get('timestamp', '')[:19]} {(event.get('error') or '')[:140]}")
+            found.append(f"{(event.get('timestamp') or '')[:19]} {(event.get('error') or '')[:140]}")
     return found[-3:]
+
+
+def suspension(events: list[dict], window: float = SUSPEND_MINUTES,
+               now: datetime | None = None) -> dict | None:
+    """最后一次 inference.begin 之后没有任何 tool.begin / inference.end，且已超窗口。
+
+    这种卡法进程还活着、`agt worker status` 还是 Running，但推理不会有下文；
+    重启 worker 不会自愈（TASK-0006 在 python-dev 上实测）。
+    """
+    begins = [(i, event_time(e)) for i, e in enumerate(events) if e.get("event") == "inference.begin"]
+    begins = [(i, t) for i, t in begins if t]
+    if not begins:
+        return None
+    begun_idx, begun_at = begins[-1]
+    for event in events[begun_idx + 1:]:
+        if event.get("event") not in {"tool.begin", "tool.end", "inference.end"}:
+            continue
+        stamp = event_time(event)
+        if stamp and stamp >= begun_at:
+            return None
+    elapsed = ((now or datetime.now(timezone.utc)) - begun_at).total_seconds() / 60
+    if elapsed < window:
+        return None
+    return {"began_at": begun_at.isoformat(timespec="seconds"), "minutes": round(elapsed, 1)}
+
+
+def last_activity_minutes(events: list[dict]) -> float | None:
+    """最近一次工具/推理事件距今多少分钟；没有事件则 None。"""
+    stamps = [event_time(e) for e in events if e.get("event") in ACTIVE_EVENTS]
+    stamps = [s for s in stamps if s]
+    if not stamps:
+        return None
+    return (datetime.now(timezone.utc) - max(stamps)).total_seconds() / 60
 
 
 def minutes_since(iso: str | None) -> float | None:
@@ -170,23 +229,37 @@ def localpart(uid: str | None) -> str:
     return (uid or "").lstrip("@").split(":")[0]
 
 
-def classify(node: dict, phases: dict[str, str], min_age: float) -> list[str]:
+def classify(node: dict, phases: dict[str, str], min_age: float,
+             events: list[dict] | None = None,
+             suspend_window: float = SUSPEND_MINUTES) -> tuple[list[str], dict | None]:
+    """返回（原因列表, suspended 详情）。"""
     reasons: list[str] = []
+    events = events or []
     who = localpart(node.get("assignedTo"))
     age = minutes_since(node.get("assignedAt") or node.get("updatedAt") or node.get("createdAt"))
     status = (node.get("status") or "").lower()
     if who and phases.get(who) == "Sleeping":
         reasons.append("sleeping")
-    if who and worker_failures(who):
+    if any(e.get("event") in FAIL_EVENTS for e in events):
         reasons.append("turn_failed")
-    if status in ACTIVE_NODE and (age or 0) >= min_age and "sleeping" not in reasons:
-        reasons.append("no_progress")
-    return reasons
+    detail = None
+    if status in ACTIVE_NODE and "sleeping" not in reasons:
+        stuck_for = suspension(events, suspend_window)
+        if stuck_for:
+            reasons.append("suspended")
+            detail = stuck_for
+        elif (age or 0) >= min_age:
+            quiet = last_activity_minutes(events)
+            if quiet is None or quiet >= min_age:
+                reasons.append("no_progress")
+    return reasons, detail
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--min-age", type=float, default=10.0, help="minutes before a node counts as stuck")
+    parser.add_argument("--suspend-window", type=float, default=SUSPEND_MINUTES,
+                        help=f"minutes of silence after inference.begin before reporting suspended (default {SUSPEND_MINUTES:g})")
     parser.add_argument("--json", action="store_true", help="machine-readable output")
     parser.add_argument("--state", type=Path, default=STATE_PATH, help=f"baseline file (default {STATE_PATH})")
     args = parser.parse_args(argv)
@@ -201,6 +274,7 @@ def main(argv: list[str] | None = None) -> int:
 
     mains = {t["task_id"]: t for t in listing if not t.get("parent_task_id")}
     stuck: list[dict] = []
+    event_cache: dict[str, list[dict]] = {}
 
     for task_id, main_task in mains.items():
         status = (main_task.get("status") or "").lower()
@@ -240,18 +314,26 @@ def main(argv: list[str] | None = None) -> int:
             node_status = (node.get("status") or "").lower()
             if node_status in TERMINAL:
                 continue
-            reasons = classify(node, phases, args.min_age)
+            who = localpart(node.get("assignedTo"))
+            if who not in event_cache:
+                event_cache[who] = worker_events(who) if who else []
+            reasons, suspend_detail = classify(
+                node, phases, args.min_age, event_cache.get(who), args.suspend_window)
             if reasons:
-                stuck.append({
+                item = {
                     "task": task_id,
                     "title": (main_task.get("title") or "")[:60],
                     "node": node.get("id"),
                     "node_title": (node.get("title") or "")[:50],
-                    "assignee": localpart(node.get("assignedTo")),
+                    "assignee": who,
                     "status": node_status,
                     "kind": ",".join(reasons),
-                    "errors": worker_failures(localpart(node.get("assignedTo"))),
-                })
+                    "errors": worker_failures(who) if who else [],
+                }
+                if suspend_detail:
+                    item["detail"] = (f"quiet since {suspend_detail['began_at']} "
+                                      f"({suspend_detail['minutes']:.0f}m after inference.begin, no tool call)")
+                stuck.append(item)
 
     save_state(state, args.state)
 

@@ -347,6 +347,20 @@ def check_gate_selftest(checks: Checks) -> None:
         checks.fail("gate selftest", tail[0] if tail else f"exit {proc.returncode}")
 
 
+def check_closure_watch_logic(checks: Checks) -> None:
+    """closure_watch 的纯函数回归（suspended / no_progress 判定），不需要 docker。"""
+    script = ROOT / "scripts" / "test_closure_watch.py"
+    if not script.is_file():
+        checks.warn("closure watch logic", "scripts/test_closure_watch.py missing")
+        return
+    proc = run([sys.executable, str(script)], timeout=120)
+    tail = [ln for ln in proc.stdout.splitlines() if ln.startswith("RESULT")]
+    if proc.returncode == 0:
+        checks.ok("closure watch logic", tail[0] if tail else "ok")
+    else:
+        checks.fail("closure watch logic", tail[0] if tail else f"exit {proc.returncode}")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--offline", action="store_true", help="skip docker/agt/dashboard checks")
@@ -357,6 +371,7 @@ def main(argv: list[str] | None = None) -> int:
     check_render(checks)
     check_skills(checks)
     check_gate_selftest(checks)
+    check_closure_watch_logic(checks)
     lock = load_lock(checks)
     profile = load_profile(checks)
     if lock:
