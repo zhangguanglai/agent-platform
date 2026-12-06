@@ -42,6 +42,32 @@ python scripts/intake.py --check                   # 离线自检（不访问网
 - dry-run 会把 issue 写进 backlog（状态 `queued`），`--apply` 时自动补发 `queued` 且未派发过的条目。
 - issue 在派发后被编辑（`updated_at` 变化）会刷新 spec，但**不会重复派发**（避免一个 issue 建两个任务）。
 
+## 从本地需求稿创建 issue
+
+不想在网页上一格一格填，可以先把需求写成 markdown（首行 `# 标题`，其余按 issue 表单的分节写），再一条命令建号：
+
+```powershell
+python scripts/intake.py --new-issue tasks/requests/TASK-0004-intraday-silent-errors.md          # dry-run
+python scripts/intake.py --new-issue tasks/requests/TASK-0004-intraday-silent-errors.md --apply  # 真建
+```
+
+- 默认标签 `agent-task agent:ready`（可用 `--labels` 覆盖）；一条命令就把「来源」和「受理信号」都给了。
+- 稿件里必须有 `### 任务 ID`（`TASK-xxxx`）与 `### 验收标准`；缺验收会在 dry-run 里提示。
+- **任务 ID 不能复用**：仓库里 `.agent/tasks/TASK-xxxx-*` 已存在就是占用；建号前先查一眼。
+
+## issue 表单字段怎么被解析
+
+GitHub issue form 提交后长成 `### 字段名` 分节，`intake.py` 按名字取：
+
+| 表单字段 | 用途 |
+|:--|:--|
+| `### 任务 ID` | spec 里的任务号、建议分支名 `ai/task-0004-<slug>` |
+| `### 目标` | 发给 Manager 的摘要 |
+| `### 范围` | 发给 Manager 的摘要，同时是 reviewer 的判断依据 |
+| `### 验收标准` | 进 spec 与消息；缺了会提示「issue 未写验收标准」 |
+| `### 风险与回滚` | 进 spec，供评审阶段使用 |
+| `### 门禁确认` | 不进 spec，靠人勾选；三条都是必勾 |
+
 ## 状态机
 
 | 状态 | 含义 |

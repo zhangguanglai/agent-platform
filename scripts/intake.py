@@ -18,6 +18,7 @@
     python scripts/intake.py --pull                     # 拉取 issue，dry-run 打印将做什么
     python scripts/intake.py --pull --apply --limit 3   # 真发（写 spec + 发给 Manager）
     python scripts/intake.py --status                   # 用 agt get tasks 回填状态
+    python scripts/intake.py --new-issue tasks/requests/TASK-0004.md --apply   # 从本地稿建 issue
     python scripts/intake.py --check                    # 离线自检（不访问网络）
 
 凭据：`github_pat`（读 issue）与 manager 容器里的 admin 账号（发 Matrix 消息），
@@ -116,6 +117,47 @@ def fetch_issues(owner: str, name: str, label: str, token: str, limit: int) -> l
     return issues[:limit]
 
 
+def create_issue(owner: str, name: str, title: str, body: str, labels: list[str], token: str) -> dict:
+    req = urllib.request.Request(
+        f"https://api.github.com/repos/{owner}/{name}/issues",
+        data=json.dumps({"title": title, "body": body, "labels": labels}).encode(),
+        method="POST",
+        headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
+                 "Content-Type": "application/json"})
+    return json.load(urllib.request.urlopen(req, timeout=30))
+
+
+def request_from_file(path: Path, labels: list[str]) -> tuple[str, str]:
+    """本地需求稿 → (title, body)。稿件首行 `# 标题`，其余为正文。"""
+    text = path.read_text(encoding="utf-8")
+    lines = text.splitlines()
+    for index, line in enumerate(lines):
+        if line.startswith("# "):
+            return line[2:].strip(), "\n".join(lines[index + 1:]).strip() + "\n"
+    first = next((ln for ln in lines if ln.strip()), path.stem)
+    return first.strip(), text
+
+
+def new_issue(args, token: str) -> int:
+    owner, name = profile_repo()
+    path = Path(args.new_issue)
+    if not path.is_file():
+        raise SystemExit(f"找不到需求稿：{path}")
+    title, body = request_from_file(path, args.labels)
+    task_id = issue_task_id(body)
+    print(f"[new] {owner}/{name} ← {path.name}")
+    print(f"  title : {title}")
+    print(f"  task  : {task_id or '（正文里没有 TASK-xxxx，建议补）'}")
+    print(f"  labels: {', '.join(args.labels)}")
+    print(f"  body  : {len(body)} chars, 验收={'有' if '验收' in body else '缺'}")
+    if not args.apply:
+        print("[dry-run] 加 --apply 才会真的在 GitHub 上创建")
+        return 0
+    issue = create_issue(owner, name, title, body, args.labels, token)
+    print(f"[ok] created #{issue['number']} {issue['html_url']} labels={[l['name'] for l in issue.get('labels', [])]}")
+    return 0
+
+
 # ---------------------------------------------------------------- backlog 存储
 def backlog_dir(app: str) -> Path:
     return BACKLOG_ROOT / app
@@ -162,15 +204,49 @@ def issue_key(owner: str, name: str, number: int) -> str:
     return f"{owner}/{name}#{number}"
 
 
+def parse_sections(body: str) -> dict[str, str]:
+    """GitHub issue form 渲染后是 `### 字段名` 分节；拆成 dict 方便按名字取。"""
+    sections: dict[str, list[str]] = {}
+    current = ""
+    for line in (body or "").splitlines():
+        if line.startswith("### "):
+            current = line[4:].strip()
+            sections.setdefault(current, [])
+            continue
+        if current:
+            sections[current].append(line)
+    return {name: "\n".join(lines).strip() for name, lines in sections.items()}
+
+
+def section(sections: dict[str, str], *names: str) -> str:
+    for name in names:
+        for key, value in sections.items():
+            if name in key:
+                return value
+    return ""
+
+
 def extract_acceptance(body: str) -> str:
     """从 issue 正文里抽「验收」小节；抽不到就明确要求补。"""
     if not body:
         return "（issue 未写验收标准，请在建任务前补齐：可执行命令 + 期望输出）"
+    sections = parse_sections(body)
+    acceptance = section(sections, "验收标准", "验收")
+    if acceptance:
+        return acceptance[:MAX_SPEC_CHARS]
     match = re.search(r"#+\s*验收[^\n]*\n(.*?)(?:\n#+\s|\Z)", body, re.S)
     if match:
         return match.group(1).strip()[:MAX_SPEC_CHARS]
     lines = [ln.strip() for ln in body.splitlines() if "验收" in ln]
     return "\n".join(lines)[:MAX_SPEC_CHARS] or "（issue 未写验收标准，请在建任务前补齐）"
+
+
+def issue_task_id(body: str) -> str:
+    """issue form 里的 `### 任务 ID`（形如 TASK-0004）；用于分支与目录命名。"""
+    sections = parse_sections(body)
+    value = section(sections, "任务 ID", "任务ID")
+    match = re.search(r"TASK-\d{3,}", value or body or "")
+    return match.group(0) if match else ""
 
 
 def render_spec(issue: dict, owner: str, name: str, app: str) -> str:
@@ -179,24 +255,44 @@ def render_spec(issue: dict, owner: str, name: str, app: str) -> str:
     labels = ", ".join(label["name"] for label in issue.get("labels") or [])
     body = (issue.get("body") or "").strip()
     acceptance = extract_acceptance(body)
+    sections = parse_sections(body)
+    task_id = issue_task_id(body)
+    goal = section(sections, "目标") or "（未填写）"
+    scope = section(sections, "范围") or "（未填写）"
+    risks = section(sections, "风险与回滚", "风险") or "（未填写）"
     return f"""# 需求：{issue.get('title', '')}
 
 - 来源：{key} — {issue.get('html_url', '')}
+- 任务 ID：{task_id or '（未指定，需在 issue 里用 TASK-xxxx 补齐）'}
 - 提出者：{((issue.get('user') or {}).get('login')) or '-'}
 - 标签：{labels or '-'}
 - 进入时间：{now_iso()}
 
-## 背景与范围
+## 目标
 
-{body or '（issue 正文为空）'}
+{goal}
+
+## 范围
+
+{scope}
 
 ## 验收标准
 
 {acceptance}
 
+## 风险与回滚
+
+{risks}
+
+<details><summary>原始 issue 正文</summary>
+
+{body or '（issue 正文为空）'}
+
+</details>
+
 ## 边界
 
-- 只写 `ai/<task-id>-<slug>` 分支，不直接改 `main`
+- 只写 `{('ai/' + task_id.lower() + '-<slug>') if task_id else 'ai/<task-id>-<slug>'}` 分支，不直接改 `main`
 - 不触碰 `data/`、`.env`、`*.db`、`*.sqlite`
 - 一次改动 ≤ 400 行、≤ 3 个模块（`repo_bridge.py` 会硬拒）
 - 结论必须附命令与原始输出、`executions[].id`
@@ -210,11 +306,19 @@ def spec_path(app: str, key: str) -> Path:
 
 
 def request_message(issue: dict, owner: str, name: str, key: str, spec_rel: str) -> str:
-    acceptance = extract_acceptance(issue.get("body") or "")
+    body = issue.get("body") or ""
+    acceptance = extract_acceptance(body)
+    sections = parse_sections(body)
+    task_id = issue_task_id(body)
+    goal = section(sections, "目标")
+    scope = section(sections, "范围")
     return (
         f"[intake] 需求来源：GitHub Issue {key} {issue.get('html_url', '')}\n"
         f"标题：{issue.get('title', '')}\n"
+        f"任务 ID：{task_id or '（issue 未指定）'}\n"
         f"完整规格：{spec_rel}（宿主仓内文件；本消息只带摘要）\n\n"
+        f"目标：\n{goal or '（见 spec）'}\n\n"
+        f"范围：\n{scope or '（见 spec）'}\n\n"
         f"验收标准：\n{acceptance}\n\n"
         "请按上述验收建主任务并派给合适的 Worker；只读不改代码的需求请注明。"
     )
@@ -513,6 +617,44 @@ def check() -> int:
     failures += 0 if ok else 1
     print(f"{'PASS' if ok else 'FAIL'} spec renders source/acceptance/guardrails")
 
+    form = """### 任务 ID
+
+TASK-0004
+
+### 目标
+
+清理 intraday.py 的静默异常并补失败路径测试
+
+### 范围
+
+chipdeep/apps/intraday.py、tests/test_intraday_static.py
+
+### 验收标准
+
+AC-1 python -m pytest tests/test_intraday_static.py -q -> 4 passed
+
+### 风险与回滚
+
+revert 单个 PR
+"""
+    sections = parse_sections(form)
+    ok = len(sections) == 5 and sections["任务 ID"] == "TASK-0004"
+    failures += 0 if ok else 1
+    print(f"{'PASS' if ok else 'FAIL'} issue form sections parsed")
+
+    ok = issue_task_id(form) == "TASK-0004"
+    failures += 0 if ok else 1
+    print(f"{'PASS' if ok else 'FAIL'} task id extracted from form")
+
+    ok = "AC-1" in extract_acceptance(form)
+    failures += 0 if ok else 1
+    print(f"{'PASS' if ok else 'FAIL'} acceptance taken from form section")
+
+    form_spec = render_spec(dict(base, body=form), owner, name, "test")
+    ok = "TASK-0004" in form_spec and "ai/task-0004-" in form_spec and "风险与回滚" in form_spec
+    failures += 0 if ok else 1
+    print(f"{'PASS' if ok else 'FAIL'} form spec carries task id and branch hint")
+
     print("RESULT", "OK" if failures == 0 else f"FAILED {failures}")
     return 1 if failures else 0
 
@@ -528,6 +670,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--list", action="store_true", help="打印 backlog")
     parser.add_argument("--status", action="store_true", help="用平台任务表回填 backlog 状态")
     parser.add_argument("--comment", action="store_true", help="回填后把任务号回写到 GitHub issue（需 github_pat）")
+    parser.add_argument("--new-issue", metavar="FILE", default="",
+                        help="从本地需求稿创建 issue（首行 `# 标题`）；默认 dry-run")
+    parser.add_argument("--labels", nargs="+", default=["agent-task", "agent:ready"],
+                        help="创建 issue 时带的标签（默认 agent-task agent:ready）")
     parser.add_argument("--check", action="store_true", help="离线自检")
     args = parser.parse_args(argv)
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -538,6 +684,11 @@ def main(argv: list[str] | None = None) -> int:
         return show_list(args.app)
     if args.status:
         return show_status(args.app, comment=args.comment)
+    if args.new_issue:
+        token = os.environ.get("github_pat") or os.environ.get("GITHUB_PAT")
+        if not token:
+            raise SystemExit("缺少 github_pat 环境变量")
+        return new_issue(args, token)
     if args.pull:
         token = os.environ.get("github_pat") or os.environ.get("GITHUB_PAT")
         if not token:
