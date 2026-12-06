@@ -34,6 +34,9 @@ jobs:
       - name: Gate behaviour self-test
         run: python scripts/selftest.py
 
+      - name: Backlog intake regression
+        run: python scripts/intake.py --check
+
       - name: Offline smoke
         run: python scripts/smoke.py --offline
 

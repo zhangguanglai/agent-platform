@@ -547,7 +547,14 @@ python scripts/smoke.py
     - 文档：`runbooks/incident.md` 症状表新增一行（`inference.begin` 后无工具事件 → `suspended`，
       处置是 cancel + 重派，不要只重启）；`README.md` 的 `closure_watch.py` 行补 `--suspend-window`。
 
-以上第 7–19 条的处置原则见 `docs/adr/0002-upstream-defect-handling.md`：默认停在 L1（配置绕行），
+**20. 需求入口与 backlog（GitHub Issues → 平台任务，2026-12-06）**
+    - 现状：平台原生只有 Matrix 房间消息入口，没有 backlog；敏捷研发需要「需求从哪来、成了哪个任务、什么状态」的可审计记录。
+    - 落地：`scripts/intake.py` —— 人为打 `agent:ready` 的 issue 写进 `tasks/backlog/<app>/`（`backlog.json`/`backlog.md` + 每 issue 一份 `spec.md`），再以 admin 身份发进 Manager 房间；`--status` 用 `agt get tasks` 回填状态、`--comment` 把任务号回写 issue。`agent:hold` 优先阻断，`agent:done` 归档。
+    - 实测（`chip-deep#6` 演示 issue）：受理 → Manager 建出主任务 `task-a33790e5f2d90917c6b73fa9def78933`（planned，handoff 仍 queued）→ 回填 `dispatched` → 取消后回填 `dropped`；任务号已回写 issue，演示 issue 已关闭。
+    - 边界：`github_pat` 只在宿主进程内存使用，不进容器、不落盘；`--limit` 默认 3；issue 编辑只刷新 spec，不重复派发。
+    - 文档：`runbooks/intake.md`；CI 增加 `python scripts/intake.py --check`。
+
+以上第 7–20 条的处置原则见 `docs/adr/0002-upstream-defect-handling.md`：默认停在 L1（配置绕行），
 L2（补丁）只给 `prepare-skills` 竞态与「跳过分支加一行 trace」留了口子。上游 issue 草稿现有 5 份
 （新增 `agentteams-03-ingested-inputs-never-dispatched.md`），均**尚未提交**，在 `docs/upstream-issues/`
 （清单见该目录 README）；提交后要把 issue 链接补回本表第 7–10 条。

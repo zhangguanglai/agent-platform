@@ -361,6 +361,20 @@ def check_closure_watch_logic(checks: Checks) -> None:
         checks.fail("closure watch logic", tail[0] if tail else f"exit {proc.returncode}")
 
 
+def check_intake_regression(checks: Checks) -> None:
+    """Backlog intake must stay label-gated and idempotent (offline, no GitHub call)."""
+    script = ROOT / "scripts" / "intake.py"
+    if not script.is_file():
+        checks.warn("intake regression", "scripts/intake.py missing")
+        return
+    proc = run([sys.executable, str(script), "--check"], timeout=120)
+    tail = [ln for ln in proc.stdout.splitlines() if ln.startswith("RESULT")]
+    if proc.returncode == 0:
+        checks.ok("intake regression", tail[0] if tail else "ok")
+    else:
+        checks.fail("intake regression", tail[0] if tail else f"exit {proc.returncode}")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--offline", action="store_true", help="skip docker/agt/dashboard checks")
@@ -371,6 +385,7 @@ def main(argv: list[str] | None = None) -> int:
     check_render(checks)
     check_skills(checks)
     check_gate_selftest(checks)
+    check_intake_regression(checks)
     check_closure_watch_logic(checks)
     lock = load_lock(checks)
     profile = load_profile(checks)
