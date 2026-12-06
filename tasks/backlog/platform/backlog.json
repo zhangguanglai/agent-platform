@@ -1,0 +1,48 @@
+{
+  "app": "platform",
+  "updated_at": "2026-12-06T11:27:44+00:00",
+  "items": {
+    "zhangguanglai/agent-platform#24": {
+      "key": "zhangguanglai/agent-platform#24",
+      "number": 24,
+      "title": "repo: 让配置仓自身也能被 repo_sync 播种",
+      "url": "https://github.com/zhangguanglai/agent-platform/issues/24",
+      "state": "queued",
+      "labels": [
+        "agent-task",
+        "agent:ready"
+      ],
+      "github_updated_at": "2026-12-06T11:27:37Z",
+      "updated_at": "2026-12-06T11:27:37Z",
+      "spec": "tasks/backlog/platform/zhangguanglai-agent-platform-24.md"
+    },
+    "zhangguanglai/agent-platform#23": {
+      "key": "zhangguanglai/agent-platform#23",
+      "number": 23,
+      "title": "queue: 解决「清完 pending 又被回填」的陈旧条目",
+      "url": "https://github.com/zhangguanglai/agent-platform/issues/23",
+      "state": "queued",
+      "labels": [
+        "agent-task",
+        "agent:ready"
+      ],
+      "github_updated_at": "2026-12-06T11:27:36Z",
+      "updated_at": "2026-12-06T11:27:36Z",
+      "spec": "tasks/backlog/platform/zhangguanglai-agent-platform-23.md"
+    },
+    "zhangguanglai/agent-platform#22": {
+      "key": "zhangguanglai/agent-platform#22",
+      "number": 22,
+      "title": "sandbox: 把任务沙箱播种做成 S-001 的前置步骤",
+      "url": "https://github.com/zhangguanglai/agent-platform/issues/22",
+      "state": "queued",
+      "labels": [
+        "agent-task",
+        "agent:ready"
+      ],
+      "github_updated_at": "2026-12-06T11:27:35Z",
+      "updated_at": "2026-12-06T11:27:35Z",
+      "spec": "tasks/backlog/platform/zhangguanglai-agent-platform-22.md"
+    }
+  }
+}

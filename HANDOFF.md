@@ -639,7 +639,20 @@ python scripts/smoke.py
     - 防回归：`scripts/smoke.py` 新增 `dashboard storage` 检查（缺 bucket 或与 controller 不一致直接 FAIL）；
       操作手册 `runbooks/incident.md` §10。重装 Dashboard 时若沿用旧脚本会复现，根治要上游改 installer。
 
-以上第 7–25 条的处置原则见 `docs/adr/0002-upstream-defect-handling.md`：默认停在 L1（配置绕行），
+26. **S-001 端到端跑通（2026-12-06 19:26）：沙箱播种解掉了第 24 条的最后一公里**
+    - 新增 `repo_sync.py --exec <exec-id>`：把仓库解包到**该次执行的工作区**
+      `shared/tasks/<exec>/workspace/<name>`，pytest 装到同目录 `./.pylibs`（`PYTHONPATH=./.pylibs`），
+      并写 `<workspace>/.repo-sync/<name>.head` 作为 `repo_bridge` 的基线。
+    - 新增 `scripts/watch_task_sandbox.py`：轮询 `shared/tasks/*`，新执行目录一出现就播种（`--pytest`）；
+      `smoke_task.py` 的请求文案改为指向 `./chip-deep`（沙箱内 `/workspace` 不存在）。
+    - 实测：`smoke_task.py --apply`（watchdog 在后台）→ `task-6da237145ad33e130168df67bcaa286e` →
+      19:24:11 planned、19:24:27 节点 `in_progress`、19:26:15 collect `completed`、19:26:47 主任务
+      **`completed`**；证据 `evals/results/S-001-20261206T112647Z.json`（`has_40hex_sha=true`），
+      节点 2 分钟内跑完（对比第 24 条：BLOCKED）。
+    - 结论：**派发 → 执行 → 提交 → 主任务收口**这条链在 p6 + 沙箱播种下成立；R0–R5 可用。
+    - 已知边界：播种只覆盖仓库与 pytest；`data/` 被排除，涉及行情数据的任务仍需另行挂载。
+
+以上第 7–26 条的处置原则见 `docs/adr/0002-upstream-defect-handling.md`：默认停在 L1（配置绕行），
 L2（补丁）只给 `prepare-skills` 竞态与「跳过分支加一行 trace」留了口子。上游 issue 草稿现有 5 份
 （新增 `agentteams-03-ingested-inputs-never-dispatched.md`），均**尚未提交**，在 `docs/upstream-issues/`
 （清单见该目录 README）；提交后要把 issue 链接补回本表第 7–10 条。

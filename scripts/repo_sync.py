@@ -3,8 +3,17 @@
 
 Workers are Linux containers with no host bind mount and no egress, so they cannot
 see `D:\\MyWorkspace\\chip-deep` and cannot `git clone`. This script packs a copy of
-the repository on the host (excluding data/caches), copies it into each worker at
-`/workspace/<name>`, and optionally installs pytest from pre-downloaded wheels.
+the repository on the host (excluding data/caches) and copies it into each worker.
+
+Two destinations are supported:
+
+- `--dest /workspace` (default): the container-level copy, used by tools that run as
+  the container root (repo_bridge reads the worker copy from there).
+- `--exec <exec-id>`: the **task sandbox**. DSH runs a node inside
+  `<agent>/shared/tasks/<exec-id>/workspace`, and that directory is the sandbox root,
+  so a repo at `/workspace/<name>` is invisible to the agent. This mode locates the
+  worker that owns the execution and seeds `.../workspace/<name>` (plus `./.pylibs`
+  when `--pytest` is given), which is what a task node can actually read.
 
 The copy is per-container: it survives `sleep`/`wake`, but NOT a rebuild
 (apply / image change). Re-run this script after any rebuild.
@@ -12,6 +21,7 @@ The copy is per-container: it survives `sleep`/`wake`, but NOT a rebuild
 Usage:
     python scripts/repo_sync.py --repo D:\\MyWorkspace\\chip-deep --workers all --pytest
     python scripts/repo_sync.py --workers repo-analyst --status
+    python scripts/repo_sync.py --exec exec-e77072bd3b3922aa35598ab095a36360 --pytest
 
 Hard constraints: this never writes into the host repository and never touches
 `data/`, token files or databases.
@@ -32,6 +42,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_EXCLUDES = (
     "data",
+    ".tmp",
+    ".memsearch",
     ".pytest_cache",
     ".ruff_cache",
     "node_modules",
@@ -43,6 +55,7 @@ DEFAULT_EXCLUDES = (
 )
 WORKER_PREFIX = "agentteams-worker-"
 PYLIBS = "/opt/pylibs"
+AGENT_FS = "/root/agentteams-fs/agents"
 
 
 class Checks:
@@ -136,6 +149,70 @@ def install_pytest(check: Checks, worker: str, wheels: Path) -> None:
     check.ok(f"{worker}: pytest -> {PYLIBS}")
 
 
+def agent_name(worker: str) -> str:
+    return worker[len(WORKER_PREFIX):] if worker.startswith(WORKER_PREFIX) else worker
+
+
+def exec_workspace(worker: str, exec_id: str) -> str:
+    return f"{AGENT_FS}/{agent_name(worker)}/shared/tasks/{exec_id}/workspace"
+
+
+def locate_exec(check: Checks, exec_id: str, targets: list[str]) -> str | None:
+    """Find the worker container that owns a task execution sandbox."""
+    for worker in targets:
+        probe = docker("exec", worker, "sh", "-c",
+                       f"test -d {AGENT_FS}/{agent_name(worker)}/shared/tasks/{exec_id} && echo yes")
+        if probe.returncode == 0 and "yes" in probe.stdout:
+            return worker
+    check.fail(f"execution {exec_id} not found on any of: {', '.join(targets)}")
+    return None
+
+
+def sync_exec(check: Checks, worker: str, tarball: Path, name: str, exec_id: str,
+               wheels: Path | None = None) -> None:
+    """Seed the task sandbox (`shared/tasks/<exec>/workspace`) with the repo copy."""
+    workspace = exec_workspace(worker, exec_id)
+    remote = f"/tmp/{name}-{exec_id[:8]}.tar.gz"
+    cp = docker("cp", str(tarball), f"{worker}:{remote}")
+    if cp.returncode != 0:
+        check.fail(f"{worker}: copy failed: {cp.stderr.strip()[:200]}")
+        return
+    script = (
+        f"test -d {workspace} || {{ echo 'no workspace' >&2; exit 3; }}; "
+        f"rm -rf {workspace}/{name} && tar -xzf {remote} -C {workspace} && rm -f {remote} && "
+        f"chmod -R u+w {workspace}/{name} && "
+        f"git -C {workspace}/{name} config core.autocrlf false && "
+        f"git -C {workspace}/{name} reset --hard HEAD >/dev/null 2>&1 || true; "
+        f"mkdir -p {workspace}/.repo-sync /workspace/.repo-sync && "
+        f"git -C {workspace}/{name} rev-parse HEAD | tee {workspace}/.repo-sync/{name}.head "
+        f"> /workspace/.repo-sync/{name}.head"
+    )
+    ex = docker("exec", worker, "sh", "-c", script, timeout=300)
+    if ex.returncode != 0:
+        check.fail(f"{worker}: exec sync failed: {ex.stderr.strip()[:200]}")
+        return
+    head = (ex.stdout or "").strip().splitlines()[-1][:12] if ex.stdout.strip() else "?"
+    check.ok(f"{worker}: {name} -> {workspace}/{name} @ {head}")
+
+    if wheels is None:
+        return
+    remote_wheels = f"{workspace}/.wheels"
+    docker("exec", worker, "sh", "-c", f"rm -rf {remote_wheels}")
+    cp = docker("cp", str(wheels), f"{worker}:{remote_wheels}")
+    if cp.returncode != 0:
+        check.fail(f"{worker}: wheels copy failed")
+        return
+    cmd = (
+        f"python -m pip install --no-index --find-links {remote_wheels} "
+        f"--target {workspace}/.pylibs pytest -q 2>&1 | tail -2; rm -rf {remote_wheels}"
+    )
+    ex = docker("exec", worker, "sh", "-c", cmd, timeout=300)
+    if ex.returncode != 0:
+        check.fail(f"{worker}: pytest install failed: {ex.stdout.strip()[:200]}")
+        return
+    check.ok(f"{worker}: pytest -> {workspace}/.pylibs (PYTHONPATH=./.pylibs)")
+
+
 def status(check: Checks, worker: str, name: str, dest: str) -> None:
     cmd = (
         f"cd {dest}/{name} 2>/dev/null && git rev-parse --short HEAD 2>/dev/null; "
@@ -155,6 +232,8 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--name", default="")
     parser.add_argument("--dest", default="/workspace")
     parser.add_argument("--workers", default="all")
+    parser.add_argument("--exec", dest="exec_ids", default="",
+                        help="task execution id(s), comma separated; seeds the node sandbox")
     parser.add_argument("--pytest", action="store_true", help="install pytest from .tmp/wheels")
     parser.add_argument("--status", action="store_true", help="only report repo/pytest state")
     parser.add_argument("--keep", action="store_true", help="keep the packed tarball")
@@ -192,12 +271,19 @@ def main(argv: list[str]) -> int:
         return 1
 
     started = time.time()
-    for worker in targets:
-        sync_worker(check, worker, tarball, name, args.dest)
-        status(check, worker, name, args.dest)
-        if args.pytest:
-            install_pytest(check, worker, wheels)
+    if args.exec_ids:
+        for exec_id in [part.strip() for part in args.exec_ids.split(",") if part.strip()]:
+            worker = locate_exec(check, exec_id, targets)
+            if worker is None:
+                continue
+            sync_exec(check, worker, tarball, name, exec_id, wheels if args.pytest else None)
+    else:
+        for worker in targets:
+            sync_worker(check, worker, tarball, name, args.dest)
             status(check, worker, name, args.dest)
+            if args.pytest:
+                install_pytest(check, worker, wheels)
+                status(check, worker, name, args.dest)
 
     if not args.keep:
         shutil.rmtree(tarball.parent, ignore_errors=True)
