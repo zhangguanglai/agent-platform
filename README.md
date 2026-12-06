@@ -32,6 +32,7 @@ python scripts/intake.py --list                 # 看 backlog（GitHub Issues �
 python scripts/intake.py --pull                 # 拉取带 agent:ready 标签的 issue（dry-run）
 python scripts/intake.py --pull --apply --limit 3   # 真发：写 spec + 交给 Manager
 python scripts/intake.py --status --comment     # 用平台任务状态回填 backlog，并把任务号写回 issue
+python scripts/intake.py --new-issue tasks/requests/TASK-0004-intraday-silent-errors.md --apply   # 从本地需求稿直接建 issue
 ```
 
 应用资源清单（先 Worker → Team → Human）：
