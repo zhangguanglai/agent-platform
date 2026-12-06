@@ -1,6 +1,6 @@
 {
   "app": "chip-deep",
-  "updated_at": "2026-12-06T02:55:41+00:00",
+  "updated_at": "2026-12-06T04:19:30+00:00",
   "items": {
     "zhangguanglai/chip-deep#6": {
       "key": "zhangguanglai/chip-deep#6",
@@ -17,6 +17,24 @@
       "dispatched_at": "2026-12-06T02:54:00+00:00",
       "task_id": "task-a33790e5f2d90917c6b73fa9def78933",
       "notified_at": "2026-12-06T02:55:41+00:00"
+    },
+    "zhangguanglai/chip-deep#7": {
+      "key": "zhangguanglai/chip-deep#7",
+      "number": 7,
+      "title": "[AgentTask] 清理 intraday.py 的静默异常并补失败路径测试",
+      "url": "https://github.com/zhangguanglai/chip-deep/issues/7",
+      "labels": [
+        "agent-task",
+        "agent:ready"
+      ],
+      "github_updated_at": "2026-12-06T03:37:29Z",
+      "updated_at": "2026-12-06T04:19:29+00:00",
+      "spec": "tasks/backlog/chip-deep/zhangguanglai-chip-deep-7.md",
+      "task_id": "task-4cbf8667653de4239c55a22b20ba8e3d",
+      "dispatched_at": "2026-12-06T04:19:25+00:00",
+      "state": "done",
+      "note": "手工关联：任务已存在，未重复派发",
+      "notified_at": "2026-12-06T04:19:30+00:00"
     }
   }
 }

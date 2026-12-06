@@ -590,7 +590,7 @@ python scripts/smoke.py
     - 回滚：`agt update worker --name dev-lead --image …/agentteams-harness-deepseek:v1.2.9`。
     - 到期日：2027-03-06（见 `versions/platform.lock.yaml` 的 `spec.patches`）。
 
-以上第 7–22 条的处置原则见 `docs/adr/0002-upstream-defect-handling.md`：默认停在 L1（配置绕行），
+以上第 7–21 条的处置原则见 `docs/adr/0002-upstream-defect-handling.md`：默认停在 L1（配置绕行），
 L2（补丁）只给 `prepare-skills` 竞态与「跳过分支加一行 trace」留了口子。上游 issue 草稿现有 5 份
 （新增 `agentteams-03-ingested-inputs-never-dispatched.md`），均**尚未提交**，在 `docs/upstream-issues/`
 （清单见该目录 README）；提交后要把 issue 链接补回本表第 7–10 条。

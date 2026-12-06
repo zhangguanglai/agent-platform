@@ -105,7 +105,11 @@ def sync_worker(check: Checks, worker: str, tarball: Path, name: str, dest: str)
         # the host checkout is CRLF (core.autocrlf), the blobs are LF; restoring from
         # the index makes the copy clean instead of 159 phantom modifications.
         f"git -C {dest}/{name} config core.autocrlf false && "
-        f"git -C {dest}/{name} reset --hard HEAD >/dev/null 2>&1 || true"
+        f"git -C {dest}/{name} reset --hard HEAD >/dev/null 2>&1 || true && "
+        # 记录同步时刻的 HEAD，repo_bridge 用它当 diff 基线，避免把工作区检出
+        # 分支上既有的提交混进任务的补丁。
+        f"mkdir -p /workspace/.repo-sync && "
+        f"git -C {dest}/{name} rev-parse HEAD > /workspace/.repo-sync/{name}.head"
     )
     ex = docker("exec", worker, "sh", "-c", script, timeout=300)
     if ex.returncode != 0:
