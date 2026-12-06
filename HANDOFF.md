@@ -493,7 +493,23 @@ python scripts/smoke.py
     - 待人类决策：业务仓如何进入容器 —— bind-mount 只读副本（快、无 egress 要求、但任务只能产出 patch
       交回宿主应用）vs 容器内 clone + 出网（更接近 CI/PR，但需先解决 egress 与凭据）。
 
-以上第 7–16 条的处置原则见 `docs/adr/0002-upstream-defect-handling.md`：默认停在 L1（配置绕行），
+17. **方案 A 落地：仓库副本 + pytest 送进 Worker，TASK-0005 真实验收通过**（2026-12-06 09:05–09:15）
+    - 新增 `scripts/repo_sync.py`：宿主仓打包（排除 `data/`、缓存、`*.db`，chip-deep 1.6GB → 2.5MB）
+      → `docker cp` 进每个 worker → 解包后 `git config core.autocrlf false` + `git reset --hard HEAD`
+      清掉 CRLF 幻影改动 → 可选 `--pytest` 从 `.tmp/wheels` 装到 `/opt/pylibs`；5 个 worker 约 12 秒。
+    - 五个 Worker 实测：`/workspace/chip-deep` HEAD `2892081`、`git status --porcelain` 为 **0**、
+      `PYTHONPATH=/opt/pylibs python -m pytest tests/test_path_authority.py -q` →
+      `7 passed, 4 skipped, 13 subtests passed`。
+    - 平台侧闭环：Manager 建主任务 `task-7db07073f6dbdf9850cec342c8d52103`（TASK-0005），
+      Leader 的 handoff 仍卡 `queued`（第 14/15 条未修），于是以 Leader 身份 `agt task plan` 补交单节点
+      DAG（`verify-env` → verifier，plan `7f8c9e39…`）；节点真实执行约 2 分钟并提交：
+      HEAD `2892081`、pytest 7 passed / 4 skipped、两条命令退出码 **0**。
+    - 结论：**「任务房间 → Worker → 真实测试」在 A 方案下完全可用**；仍缺的是 Leader 自动收单（⑤）
+      与 Worker 回写（④）这两段平台行为，以及重建后的再次同步。
+    - 证据：`evals/results/TASK-0005-20261206T011137Z.json`；文档：`runbooks/incident.md` §6
+      增「方案 A（已落地）」小节，`README.md` 脚本清单加 `repo_sync.py`。
+
+以上第 7–17 条的处置原则见 `docs/adr/0002-upstream-defect-handling.md`：默认停在 L1（配置绕行），
 L2（补丁）只给 `prepare-skills` 竞态与「跳过分支加一行 trace」留了口子。上游 issue 草稿现有 5 份
 （新增 `agentteams-03-ingested-inputs-never-dispatched.md`），均**尚未提交**，在 `docs/upstream-issues/`
 （清单见该目录 README）；提交后要把 issue 链接补回本表第 7–10 条。
