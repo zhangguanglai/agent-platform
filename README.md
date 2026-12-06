@@ -25,6 +25,8 @@ python scripts/closure_watch.py         # 只读：列出平台侧卡住的任�
 python scripts/dispatch_probe.py --worker dev-lead   # 只读：worker 里“已接收但从未派发”的 Matrix 输入
 python scripts/repo_sync.py --repo D:\MyWorkspace\chip-deep --workers all --pytest   # 把业务仓副本 + pytest 送进 worker
 python scripts/repo_sync.py --workers all --status   # 只查各 worker 的仓库与 pytest 状态
+python scripts/repo_bridge.py --worker python-dev --task task-0006            # 抽 worker 侧改动（默认 dry-run）
+python scripts/repo_bridge.py --worker python-dev --task task-0006 --apply --pr   # 应用到宿主仓并开 PR
 ```
 
 应用资源清单（先 Worker → Team → Human）：
