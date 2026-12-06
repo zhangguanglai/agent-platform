@@ -1,0 +1,33 @@
+{
+  "task_id": "task-cad34dc040eb60bf2067a2d9005d5b7c",
+  "team": "chipdeep-squad",
+  "leader": "dev-lead",
+  "status": "completed",
+  "verdict": "completed",
+  "nodes": [
+    {
+      "id": "s1-evidence",
+      "assignedTo": "repo-analyst",
+      "status": "completed"
+    }
+  ],
+  "wakes": [],
+  "seeding": {
+    "enabled": true,
+    "log": ".tmp\\seed-20261206T114908Z.log",
+    "exec_ids": [
+      "exec-03d25e934c7",
+      "exec-32099662541",
+      "exec-3ab111abd4f",
+      "exec-e77072bd3b3",
+      "exec-37060f19b00"
+    ]
+  },
+  "executions": [],
+  "started_at": "2026-12-06T11:49:08.157819+00:00",
+  "finished_at": "2026-12-06T11:52:57.478831+00:00",
+  "acceptance": {
+    "has_40hex_sha": true,
+    "no_failed_executions": true
+  }
+}

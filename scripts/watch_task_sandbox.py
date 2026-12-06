@@ -77,10 +77,14 @@ def main(argv: list[str]) -> int:
                     key = (worker, exec_id)
                     if key in seeded:
                         continue
+                    before_errors = check.errors
                     check.ok(f"new sandbox {exec_id[:16]} on {worker}")
                     rs.sync_exec(check, worker, tarball, name, exec_id,
                                  wheels if args.pytest else None)
-                    seeded.add(key)
+                    if check.errors == before_errors:
+                        seeded.add(key)
+                    else:
+                        print(f"  [retry] {exec_id[:16]} on {worker}: seeding failed, will retry")
             if args.once:
                 break
             if args.max_seconds and time.time() - started > args.max_seconds:

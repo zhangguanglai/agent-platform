@@ -183,6 +183,44 @@ def send_request(room: str) -> None:
     matrix_send(room, f"{TITLE}\n\n{REQUEST}\n验收：{ACCEPTANCE}")
 
 
+def start_seeder(repo_path: str, with_pytest: bool, timeout: int):
+    """Start the sandbox watchdog so a dispatched node finds the repo in its workspace.
+
+    A node runs inside `shared/tasks/<exec>/workspace`; a repo copied to `/workspace` is
+    invisible from there (HANDOFF §6.1 第 24 条), so the watcher seeds each new exec dir.
+    """
+    repo = Path(repo_path)
+    if not repo.is_dir():
+        print(f"  [seed] repo not found: {repo} (skipping seeding)")
+        return None, None, None
+    log = ROOT / ".tmp" / f"seed-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}.log"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    cmd = [
+        sys.executable, "-u", str(ROOT / "scripts" / "watch_task_sandbox.py"),
+        "--repo", str(repo), "--interval", "2", "--max-seconds", str(timeout + 120),
+    ]
+    if with_pytest:
+        cmd.append("--pytest")
+    handle = log.open("w", encoding="utf-8")
+    proc = subprocess.Popen(cmd, stdout=handle, stderr=subprocess.STDOUT)
+    print(f"  [seed] watchdog started -> {log.relative_to(ROOT)}")
+    return proc, log, handle
+
+
+def stop_seeder(proc, log, handle) -> list[str]:
+    if proc is not None and proc.poll() is None:
+        proc.terminate()
+        try:
+            proc.wait(timeout=20)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+    if handle is not None:
+        handle.close()
+    if log is None or not log.is_file():
+        return []
+    return re.findall(r"new sandbox (exec-[0-9a-f]+)", log.read_text(encoding="utf-8", errors="replace"))
+
+
 def wait_for_new_task(team: str, before: set[str], timeout: int, poll: int) -> str:
     deadline = time.time() + timeout
     while time.time() < deadline:
@@ -272,6 +310,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--timeout", type=int, default=1800, help="seconds to wait for a terminal state")
     parser.add_argument("--poll", type=int, default=15, help="seconds between polls")
     parser.add_argument("--team", default=None)
+    parser.add_argument("--no-seed", action="store_true",
+                        help="do not seed node sandboxes with the business repo")
+    parser.add_argument("--seed-repo", default=None,
+                        help="repo to seed into each exec workspace (default: profile localPath)")
+    parser.add_argument("--no-seed-pytest", action="store_true",
+                        help="seed the repo only, skip pytest wheels")
     args = parser.parse_args(argv)
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
@@ -300,6 +344,11 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"  [prewake] {name}: {wake_worker(name)}")
     before = known_tasks(team)
     started = datetime.now(timezone.utc)
+
+    seeder, seed_log, seed_handle = (None, None, None)
+    if not args.no_seed:
+        seed_repo = args.seed_repo or str(profile["spec"]["repo"]["localPath"])
+        seeder, seed_log, seed_handle = start_seeder(seed_repo, not args.no_seed_pytest, args.timeout)
 
     send_request(room)
     print("message sent; waiting for the Main task…")
@@ -353,6 +402,7 @@ def main(argv: list[str] | None = None) -> int:
         RESULTS_DIR.mkdir(parents=True, exist_ok=True)
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         evidence_path = RESULTS_DIR / f"S-001-{stamp}.json"
+        seeded = stop_seeder(seeder, seed_log, seed_handle)
         evidence_path.write_text(
             json.dumps(
                 {
@@ -367,6 +417,9 @@ def main(argv: list[str] | None = None) -> int:
                     ],
                     "wakes": wakes,
                     "worker_errors": errors,
+                    "seeding": {"enabled": seed_log is not None,
+                                "log": str(seed_log.relative_to(ROOT)) if seed_log else None,
+                                "exec_ids": seeded},
                     "started_at": started.isoformat(),
                     "finished_at": datetime.now(timezone.utc).isoformat(),
                 },
@@ -388,6 +441,7 @@ def main(argv: list[str] | None = None) -> int:
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     evidence_path = RESULTS_DIR / f"S-001-{stamp}.json"
+    seeded = stop_seeder(seeder, seed_log, seed_handle)
     evidence = {
         "task_id": task_id,
         "team": team,
@@ -399,6 +453,9 @@ def main(argv: list[str] | None = None) -> int:
             for n in main_doc.get("nodes") or []
         ],
         "wakes": wakes,
+        "seeding": {"enabled": seed_log is not None,
+                    "log": str(seed_log.relative_to(ROOT)) if seed_log else None,
+                    "exec_ids": seeded},
         "executions": [{"assigned_to": e.get("assigned_to"), "status": e.get("status")} for e in executions],
         "started_at": started.isoformat(),
         "finished_at": datetime.now(timezone.utc).isoformat(),
