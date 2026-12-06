@@ -23,6 +23,7 @@ python scripts/smoke_task.py          # S-001 派发冒烟（默认 dry-run，�
 python scripts/smoke_task.py --apply  # 真派发：自动播种沙箱（仓库+pytest）、发只读任务并等结果
 python scripts/git_push.py origin main --dry-run   # 先看会推什么（token 从 $env:GITHUB_PAT 取）
 python scripts/closure_watch.py         # 只读：列出卡住的任务/节点/未投递 handoff/推理挂起（--suspend-window 默认 10 分钟）
+python scripts/chat_probe.py dev-lead "probe: reply pong only" 120   # 对话轨自检：等到房间里的回复
 python scripts/dispatch_probe.py --worker dev-lead   # 只读：worker 里“已接收但从未派发”的 Matrix 输入
 python scripts/release_stale_pending.py             # 只读：看各 Worker 的陈旧 pending 规模（默认 dry-run）
 python scripts/release_stale_pending.py --worker dev-lead --apply   # 清队列：sleep → 备份 → pending=[] → wake

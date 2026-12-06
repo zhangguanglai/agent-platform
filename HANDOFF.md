@@ -715,7 +715,33 @@ python scripts/smoke.py
     - 仍未闭环的只剩「重启后第一轮对话回复」：投递仍报 `worker runtime state changed`，
       需要重建该 Worker（干净账号态）或等幽灵 pending 自然淘汰；任务轨不受影响。
 
-以上第 7–30 条的处置原则见 `docs/adr/0002-upstream-defect-handling.md`：默认停在 L1（配置绕行），
+31. **重建 dev-lead 换干净账号态：对话轨最后一条也收掉（2026-12-06 23:06）**
+    - 起因：p20 让任务轨自愈，但「重启后第一轮对话回复」仍报 `worker runtime state changed`
+      —— controller 侧 7 条没有事件文件的幽灵 pending，`message_cancel` 一律 `Worker Matrix input not found`，API 删不掉。
+    - 实际操作顺序（有坑，按此顺序）：
+      1. 备份：`docker exec agentteams-worker-dev-lead sh -c "tar czf /tmp/b.tgz -C /root/agentteams-fs/agents/dev-lead runtime"`
+         + `docker cp` 到 `.tmp/`（2.3MB）；
+      2. **不能直接 `agt delete worker dev-lead`**：返回 `409 worker is a member of team chipdeep-squad`；
+         也不能直接 PUT team 删除成员：返回 `400 workerMembers must contain exactly one team_leader`；
+      3. 所以先「换临时 leader」：GET `/api/v1/teams/chipdeep-squad` → 去掉 dev-lead、把 `repo-analyst`
+         的 role 改成 `team_leader` → PUT 回去（HTTP 200，readyWorkers 4/4）；
+      4. `agt delete worker dev-lead` → `worker/dev-lead deleted`；
+      5. `agt apply -f build/chip-deep/agentteams.yaml` 会报 `worker/dev-lead configured`，但实际**没建成**
+         （`agt worker status --name dev-lead` → 404）；需要把渲染文件切成单文档
+         `build/chip-deep/_dev-lead.yaml` 单独 `agt apply -f`，再 `agt worker wake --name dev-lead`；
+      6. 结果：5 个 Worker 全 `Running`、team `Active`、`leader=dev-lead`、`ready=4/4`，
+         5 个 identity 都含「平台运行约束」（dev-lead 700 字符）。
+    - 验证（重建后）：
+      - 普通回合：向新个人房间 `!tiFFCtPkkz0nUTflre:…` 发「reply pong only」→ **10 秒内收到 `pong`**；
+      - 带工具回合：发「执行 `date -u` 并原样回复」→ 房间收到 `bash · succeeded`、`执行过程`、
+        正文 **`Sun Dec  6 15:02:45 UTC 2026`** —— 用过工具也能回复；
+      - S-001：23:04:25 起 → **23:06:15 `main=completed`**，`RESULT OK: task completed … real git evidence present`，
+        证据 `evals/results/S-001-20261206T150615Z.json`。
+    - 残余噪音：回合结束后仍会打一条 `inference.interrupted "work requires delivery or verification"`，
+      但回复已由 0008 兜底投递，不影响用户；日志里看到即可忽略。
+    - 结论：**对话轨 + 任务轨都已闭环**；`release_stale_pending.py` 与「重建 Worker」都降级为异常处置手段。
+
+以上第 7–31 条的处置原则见 `docs/adr/0002-upstream-defect-handling.md`：默认停在 L1（配置绕行），
 L2（补丁）只给 `prepare-skills` 竞态与「跳过分支加一行 trace」留了口子。上游 issue 草稿现有 5 份
 （新增 `agentteams-03-ingested-inputs-never-dispatched.md`），均**尚未提交**，在 `docs/upstream-issues/`
 （清单见该目录 README）；提交后要把 issue 链接补回本表第 7–10 条。
