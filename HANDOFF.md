@@ -610,18 +610,23 @@ python scripts/smoke.py
       顺序敏感的事务要在消息里带序号、避免并发灌入。
     - 操作手册：`runbooks/incident.md` §9 / §9.1；镜像与补丁清单：`patches/README.md`。
 
-24. **S-001 在 p6 上仍差最后一步：节点执行完不提交（2026-12-06 16:00）**
+24. **S-001 在 p6 上仍差最后一步：节点提交了 BLOCKED，因为任务沙箱里看不到仓库（2026-12-06 16:00 起，17:05 修正结论）**
     - 环境：5 个 Worker 全部 p6，pending 未清理（dev-lead 11 条）。
-    - 链路前半段已恢复：Manager 建主任务 \	ask-2f96c8fb1e25fe721de10a0bb770eed7\ → **Leader 自己建 DAG**
-      （\collect\→repo-analyst、\erify\→verifier）→ task 房间 \!…ams.io:18080\ → collect \in_progress\。
-      对照 §6.1 第 23 条：此前这一步完全走不通，现在不需要手工注入 DAG。
-    - 卡点：repo-analyst 的 turn 正常结束（\inference.end exit_code=0\），但**没有调用 submit**，节点停在
-      \in_progress\；人工在它的个人房间催办一次，它又跑了 3 分钟推理，仍然没有 submit。
-    - 因此 \smoke_task.py --timeout 900\ 以 \erdict: timeout\ 结束，证据
-      \evals/results/S-001-20261206T080325Z.json\。
-    - 这是**新的、独立的**缺陷，与 ⑤ 的派发链路无关：派发侧已验证可用（探测消息 40 秒内回复 pong）。
-      下一步应确认 repo-analyst 的会话里任务工具是否可见/可用（看它 \sessions/session-task-*.jsonl\ 的工具清单），
-      再决定是改节点 spec（明确要求 submit）还是上报上游。
+    - 前半段已恢复：Manager 建 `task-2f96c8fb1e25fe721de10a0bb770eed7` → Leader 自己建 DAG
+      （`collect` → repo-analyst、`verify` → verifier）→ 任务房间 → collect `in_progress`；
+      派发侧已验证（探测消息 40 秒内回复 `pong`）。
+    - **修正**：本节初稿写成“节点执行完不提交”。读完 collect 的会话记录后确认：**它提交了**，
+      而且是诚实的 `status=BLOCKED`（`mcp__teamharness__task {action: submit, taskId: exec-e77072bd…}`，
+      产出 `head-evidence.md` 9712B）。节点仍 `in_progress` 是因为 BLOCKED 候选在等 Leader 复核。
+    - 真正的阻塞：**任务沙箱看不到仓库**。DSH 的 bash 工具以
+      `shared/tasks/<exec>/workspace` 为根，而 `repo_sync.py` 把仓库放在容器根下的
+      `/workspace/chip-deep`；实测 `ls -ld /workspace/chip-deep` 与 `/workspace` 都是
+      `No such file or directory`（exit 2），`git -C /workspace/chip-deep rev-parse` exit 128。
+      节点工作区里当前只有它自己写的 `head-evidence.md`。
+    - 因此 A+ 方案要补最后一块：把仓库放进**每次执行的工作区**（`shared/tasks/<exec>/workspace/chip-deep`），
+      而不是容器根 `/workspace`；同理 pytest 也要放进工作区（`./.pylibs` + `PYTHONPATH`）。
+      在这之前，任何“需要读业务仓”的节点都会诚实地报 BLOCKED。
+    - 证据：`evals/results/S-001-20261206T080325Z.json`（`verdict: timeout`，节点 in_progress）。
 
 25. **产物页显示为空（2026-12-06 16:10，已修）：Dashboard 缺 `AGENTTEAMS_FS_BUCKET`**
     - 症状：`#workbench/tasks/artifacts` 右侧红字 `文件存储未配置`，`/api/agentteams/collaboration-files/` 503；
