@@ -1,0 +1,19 @@
+{
+  "task_id": "task-80423d6184961fa09d6c0cc325ec2308",
+  "team": "chipdeep-squad",
+  "leader": "dev-lead",
+  "status": "planned",
+  "verdict": "timeout",
+  "nodes": [],
+  "wakes": [],
+  "worker_errors": {},
+  "seeding": {
+    "enabled": true,
+    "log": ".tmp\\seed-20261206T131648Z.log",
+    "exec_ids": [
+      "exec-b2380c10605"
+    ]
+  },
+  "started_at": "2026-12-06T13:16:48.938013+00:00",
+  "finished_at": "2026-12-06T13:27:35.798962+00:00"
+}

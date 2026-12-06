@@ -25,6 +25,7 @@ import json
 import re
 import subprocess
 import sys
+import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -221,6 +222,48 @@ def stop_seeder(proc, log, handle) -> list[str]:
     return re.findall(r"new sandbox (exec-[0-9a-f]+)", log.read_text(encoding="utf-8", errors="replace"))
 
 
+def seed_now(repo_path: str, with_pytest: bool) -> str:
+    """Synchronous safety net: seed every visible exec sandbox once.
+
+    The background watchdog normally wins the race, but a node can start before the
+    watcher's next scan. Calling this when a node first appears makes the seeding
+    deterministic; it is idempotent (a sandbox that already has the repo is skipped
+    by the watcher's own check).
+    """
+    cmd = [
+        sys.executable, "-u", str(ROOT / "scripts" / "watch_task_sandbox.py"),
+        "--repo", str(repo_path), "--once", "--skip-existing",
+    ]
+    if with_pytest:
+        cmd.append("--pytest")
+    result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    lines = [line for line in (result.stdout or "").splitlines() if line.strip()]
+    return lines[-1] if lines else (result.stderr or "").strip()[:160]
+
+
+def start_fast_seeder(repo_path: str, with_pytest: bool):
+    """Seed new sandboxes every 2s in a thread.
+
+    A dispatched node can begin reading `./chip-deep` seconds after the platform creates
+    its exec dir; a single-shot watcher misses that window. This keeps trying until the
+    task ends, and `--skip-existing` makes each round cheap.
+    """
+    stop = threading.Event()
+
+    def loop() -> None:
+        while not stop.is_set():
+            try:
+                seed_now(repo_path, with_pytest)
+            except Exception as exc:  # noqa: BLE001 - the seeder must never kill the smoke run
+                print(f"  [seed] {exc}")
+            stop.wait(2)
+
+    thread = threading.Thread(target=loop, name="fast-seeder", daemon=True)
+    thread.start()
+    return stop, thread
+
+
+
 def wait_for_new_task(team: str, before: set[str], timeout: int, poll: int) -> str:
     deadline = time.time() + timeout
     while time.time() < deadline:
@@ -349,6 +392,9 @@ def main(argv: list[str] | None = None) -> int:
     if not args.no_seed:
         seed_repo = args.seed_repo or str(profile["spec"]["repo"]["localPath"])
         seeder, seed_log, seed_handle = start_seeder(seed_repo, not args.no_seed_pytest, args.timeout)
+    seed_stop = None
+    if seed_log is not None:
+        seed_stop, _ = start_fast_seeder(str(seed_repo), not args.no_seed_pytest)
 
     send_request(room)
     print("message sent; waiting for the Main task…")
@@ -359,6 +405,7 @@ def main(argv: list[str] | None = None) -> int:
     last = ""
     snapshot: dict = {}
     wakes: list[str] = []
+    seeded_once = False
     timed_out = False
     while time.time() < deadline:
         try:
@@ -374,6 +421,13 @@ def main(argv: list[str] | None = None) -> int:
         main_doc = snapshot.get("task") or snapshot
         if (main_doc.get("status") or "").lower() in TERMINAL:
             break
+        # A node starts inside `shared/tasks/<exec>/workspace`; make sure the repo is there
+        # before the worker looks for `./chip-deep` (the background watcher may lose the race).
+        nodes = main_doc.get("nodes") or []
+        if not seeded_once and any((n.get("status") or "") in {"assigned", "in_progress"} for n in nodes):
+            seeded_once = True
+            if seed_log is not None:
+                print(f"  [seed] {seed_now(str(seed_repo), not args.no_seed_pytest)}")
         # The platform does not wake a sleeping worker when a node is dispatched to it;
         # without this the task sits at "assigned" forever (observed 2026-12-05).
         try:
@@ -402,6 +456,8 @@ def main(argv: list[str] | None = None) -> int:
         RESULTS_DIR.mkdir(parents=True, exist_ok=True)
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         evidence_path = RESULTS_DIR / f"S-001-{stamp}.json"
+        if seed_stop is not None:
+            seed_stop.set()
         seeded = stop_seeder(seeder, seed_log, seed_handle)
         evidence_path.write_text(
             json.dumps(
@@ -441,6 +497,8 @@ def main(argv: list[str] | None = None) -> int:
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     evidence_path = RESULTS_DIR / f"S-001-{stamp}.json"
+    if seed_stop is not None:
+        seed_stop.set()
     seeded = stop_seeder(seeder, seed_log, seed_handle)
     evidence = {
         "task_id": task_id,

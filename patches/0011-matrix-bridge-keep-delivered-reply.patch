@@ -1,0 +1,20 @@
+diff --git a/opt/agentteams/scripts/matrix_bridge.py b/opt/agentteams/scripts/matrix_bridge.py
+index a3b104c..47e51c9 100644
+--- a/opt/agentteams/scripts/matrix_bridge.py
++++ b/opt/agentteams/scripts/matrix_bridge.py
+@@ -1051,7 +1051,14 @@ def recover_message(client, matrix, sessions, source, own, agents, worker, works
+     delivered = deliver_managed_message(client, matrix, saved, source, own, agents)
+     digest = native_session_digest(ref)
+     if digest:
+-        view = sessions.load(work)
++        try:
++            view = sessions.load(work)
++        except RecoveryConflict as error:
++            # 回复已经投进房间，会话缓存只是下一次复用；这一步失败不能把已完成的
++            # 回合改判成失败，否则上层会去取消一条已经投递过的消息。
++            trace_event("matrix.session_cache_fenced", room_id=source["room_id"],
++                        event_id=source["event_id"], reason=str(error)[:200])
++            return
+         if view["checkpoint_digest"] == Recovery.digest(delivered["execution"]["checkpoint"]):
+             sessions.remember(work, view, identity, ref, digest, int(time.time()) + 86400)
+ 

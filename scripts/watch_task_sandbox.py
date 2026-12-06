@@ -43,6 +43,8 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--interval", type=float, default=3.0)
     parser.add_argument("--max-seconds", type=float, default=0, help="0 = run until Ctrl+C")
     parser.add_argument("--once", action="store_true", help="seed existing sandboxes and exit")
+    parser.add_argument("--skip-existing", action="store_true",
+                        help="treat a sandbox that already has .repo-sync/<name>.head as seeded")
     args = parser.parse_args(argv)
 
     repo = Path(args.repo)
@@ -76,6 +78,12 @@ def main(argv: list[str]) -> int:
                 for exec_id in exec_ids(worker):
                     key = (worker, exec_id)
                     if key in seeded:
+                        continue
+                    if args.skip_existing and rs.docker(
+                        "exec", worker, "sh", "-c",
+                        f"test -f {rs.exec_workspace(worker, exec_id)}/.repo-sync/{name}.head",
+                    ).returncode == 0:
+                        seeded.add(key)
                         continue
                     before_errors = check.errors
                     check.ok(f"new sandbox {exec_id[:16]} on {worker}")

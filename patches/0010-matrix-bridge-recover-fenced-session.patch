@@ -1,0 +1,29 @@
+diff --git a/opt/agentteams/scripts/matrix_bridge.py b/opt/agentteams/scripts/matrix_bridge.py
+index 22363dc..a3b104c 100644
+--- a/opt/agentteams/scripts/matrix_bridge.py
++++ b/opt/agentteams/scripts/matrix_bridge.py
+@@ -917,10 +917,20 @@ def recover_message(client, matrix, sessions, source, own, agents, worker, works
+                     event_id=source["event_id"], mode=mode)
+         return
+     work = {"kind": "message", "event_key": key}
+-    view = sessions.load(work)
+-    if view["generation"] != identity["generation"] or view["checkpoint_digest"] != claim["checkpoint_digest"]:
+-        raise RecoveryConflict("Message checkpoint changed before session admission")
+-    cached = (view.get("cache") or {}).get("native_ref", "")
++    try:
++        view = sessions.load(work)
++    except RecoveryConflict as error:
++        # 上一轮把这条会话留在了待复核/终态，recovery 拒绝再读它。会话缓存只是优化，
++        # 不能因此把整条消息关在门外：丢掉缓存、用新会话继续这一轮。
++        if "work requires delivery or verification" not in str(error):
++            raise
++        trace_event("matrix.session_load_fenced", room_id=source["room_id"],
++                    event_id=source["event_id"], reason=str(error)[:200])
++        view = None
++    if view is not None:
++        if view["generation"] != identity["generation"] or view["checkpoint_digest"] != claim["checkpoint_digest"]:
++            raise RecoveryConflict("Message checkpoint changed before session admission")
++    cached = (view.get("cache") or {}).get("native_ref", "") if view else ""
+     reuse = bool(cached and sessions.usable(view, cached, native_session_digest(cached)))
+     ref = cached if reuse else "session-message-" + uuid.uuid4().hex
+     control = source.get("_task_protocol_meta", {}).get("teamharness_coordination", {})

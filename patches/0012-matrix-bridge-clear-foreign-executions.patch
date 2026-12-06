@@ -1,0 +1,66 @@
+diff --git a/opt/agentteams/scripts/matrix_bridge.py b/opt/agentteams/scripts/matrix_bridge.py
+--- a/opt/agentteams/scripts/matrix_bridge.py
++++ b/opt/agentteams/scripts/matrix_bridge.py
+--- a/opt/agentteams/scripts/matrix_bridge.py
++++ b/opt/agentteams/scripts/matrix_bridge.py
+@@ -41,6 +41,52 @@
+ # 上一代进程创建的 execution 无法被本进程认领（worker runtime state changed），
+ # 记下来在本 boot 内跳过，避免它永久占住房间的派发位。
+ STALE_EXECUTIONS: set[str] = set()
++
++
++def clear_foreign_executions(matrix) -> None:
++    """Cancel pending inputs whose execution belongs to an earlier runtime process.
++
++    A restarted bridge runs under a new process id while the controller still holds the
++    claims made by the previous process. Claiming such an entry succeeds, but delivering
++    its reply fails with "worker runtime state changed" and the room is fenced for every
++    later message. Dropping them once at startup lets the queue move on with the current
++    identity instead of retrying a claim that can never be delivered.
++    """
++    from task_recovery import RecoveryConflict
++    from worker_matrix_state import matrix_event_key
++
++    current = getattr(getattr(matrix, "recovery", None), "process", "")
++    if not current:
++        return
++    try:
++        snapshot = matrix.load()
++        rows = matrix.pending(snapshot)
++    except RecoveryConflict as error:
++        trace_event("matrix.foreign_execution_scan_failed", error=str(error)[:200])
++        return
++    cleared = 0
++    for entry in rows:
++        execution = (entry or {}).get("execution") or {}
++        if not execution or execution.get("process_id") == current:
++            continue
++        room = ((entry.get("input") or {}).get("room_id")) or ""
++        event = ((entry.get("input") or {}).get("event_id")) or ""
++        identity = {
++            "event_key": matrix_event_key(room, event),
++            "generation": execution.get("generation"),
++            "instance_id": execution.get("instance_id"),
++            "process_id": execution.get("process_id"),
++        }
++        try:
++            matrix.message_cancel(identity)
++            cleared += 1
++            trace_event("matrix.foreign_execution_cancelled", room_id=room, event_id=event,
++                        process_id=execution.get("process_id"))
++        except Exception as error:  # noqa: BLE001 - one stale row must not abort startup
++            trace_event("matrix.foreign_execution_cancel_failed", room_id=room, event_id=event,
++                        error=str(error)[:200])
++    if cleared:
++        trace_event("matrix.foreign_executions_cleared", count=cleared)
+ 
+ 
+ def required_env(name: str) -> str:
+@@ -1388,6 +1434,7 @@
+             try:
+                 if not registered:
+                     matrix.start()
++                    clear_foreign_executions(matrix)
+                     registered = True
+                 if not running:
+                     flush_task_handoffs(worker, own)
