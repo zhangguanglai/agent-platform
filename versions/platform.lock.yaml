@@ -9,10 +9,29 @@ apiVersion: agentplatform.io/v1
 kind: PlatformLock
 metadata:
   name: platform
-  revision: 2026.12.05.2
-  updatedAt: "2026-12-05"
+  revision: 2026.12.06.1
+  updatedAt: "2026-12-06"
   updatedBy: lead
 spec:
+  # L2 补丁（ADR-0002）：先打好补丁再构建镜像，锁的是「基础镜像 + 补丁」的合成结果。
+  # 顺序即构建顺序；sha256 是补丁文件本身，改了补丁必须重新构建并更新 worker image。
+  patches:
+    - id: 0001-matrix-bridge-abandon-verify-mode
+      target: opt/agentteams/scripts/matrix_bridge.py
+      sha256: c8af2e5317a29f82d5d4909423fe1c5ab34b4ec990d7d4f781b2f9115dc8ae9b
+      reason: recover_message 对 claim 返回的 verify 模式静默 return，事件永久占住房间派发位
+      expiresAt: "2027-03-06"
+    - id: 0002-matrix-bridge-skip-stale-executions
+      target: opt/agentteams/scripts/matrix_bridge.py
+      sha256: ea5ebc28f641be540107e63dc76f094de7b9f4eb80363075f3a68f26c50af8af
+      reason: 容器重建后上一代进程的 execution claim 报 worker runtime state changed，需在本 boot 跳过
+      expiresAt: "2027-03-06"
+    - id: 0003-matrix-bridge-abandon-poisoned-messages
+      target: opt/agentteams/scripts/matrix_bridge.py
+      sha256: 89dba8563e618e7f0390ca947e36d61cf684f651dd891e87252e9986af2690be
+      reason: checkpoint 不承认的消息（未验证 operation / 未投递结果）就地放弃，避免反复空转
+      expiresAt: "2027-03-06"
+
   # 四层契约：业务仓与 AgentTeams 资源的 apiVersion 定义
   contracts:
     agentteams: agentteams.io/v1beta1
@@ -52,7 +71,7 @@ spec:
     runtime: deepseek-harness
     dshPackage: "@deepseek-ai/dsh@0.1.1-rc.2"
     images:
-      worker: higress-registry.cn-hangzhou.cr.aliyuncs.com/agentteams/agentteams-harness-deepseek:v1.2.9@sha256:1c33512204a6cb6e841a91c4ca1a4b2c60279625d70672f029ed83b0d39f99e9
+      worker: higress-registry.cn-hangzhou.cr.aliyuncs.com/agentteams/agentteams-harness-deepseek:v1.2.9-p5@sha256:f24cc13083c0cde1789936fb4f619195c1ac6e0c7f05ffa9abd0b14e99c4bb23
     env:
       AGENTTEAMS_MODEL_MAX_TOKENS: "16384"
       AGENTTEAMS_DSH_TASK_TIMEOUT_SECONDS: "3600"

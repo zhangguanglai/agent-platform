@@ -572,6 +572,24 @@ python scripts/smoke.py
     - backlog：issue#7 `done` 并已关联任务、issue 已回写评论；issue#6 演示条目 `dropped`。
     - 注意：平台任务 `completed` ≠ 代码已合并；PR #19 仍待人工合并。
 
+22. **⑤ 的修复（L2 补丁，已灰度到 dev-lead，尚未闭环）**
+    - 产物：`patches/` 三片补丁 + 自建镜像 `agentteams-harness-deepseek:v1.2.9-p5`
+      （digest `sha256:f24cc13083c0cde1789936fb4f619195c1ac6e0c7f05ffa9abd0b14e99c4bb23`），
+      已用 `agt update worker --name dev-lead --image …:v1.2.9-p5` 灰度到单个 Worker。
+    - 0001：`recover_message` 的 `verify` 分支从「静默 return」改为记 `matrix.verify_abandoned`
+      后放弃该 execution；0002：claim 报 `worker runtime state changed` 的陈旧 execution
+      在本 boot 内跳过；0003：checkpoint 不承认的消息（`not admitted` / `work requires delivery
+      or verification`）就地 `message_cancel` 并记 `matrix.poisoned_message_abandoned`。
+    - 灰度后实测：`matrix.verify_abandoned` 与 `matrix.poisoned_message_abandoned` 均按预期触发，
+      房间不再被同一条事件永久占住（修复前每 5 秒重派、日志零痕迹）。
+    - **未闭环**：controller 仍把已终态的 execution 留在 `pending`（回复
+      `{"message":"message execution is terminal"}` 与 `worker runtime state changed`），
+      补丁只能逐条放弃、不能推动队列整体前进；「个人房间发一条消息 → Leader 回 pong」仍未做到。
+      真正闭环需要 controller 在 reclaim 时释放陈旧 pending（上游改动，超出 L2 边界），
+      或提供管理员级的 matrix 状态重置入口。
+    - 回滚：`agt update worker --name dev-lead --image …/agentteams-harness-deepseek:v1.2.9`。
+    - 到期日：2027-03-06（见 `versions/platform.lock.yaml` 的 `spec.patches`）。
+
 以上第 7–21 条的处置原则见 `docs/adr/0002-upstream-defect-handling.md`：默认停在 L1（配置绕行），
 L2（补丁）只给 `prepare-skills` 竞态与「跳过分支加一行 trace」留了口子。上游 issue 草稿现有 5 份
 （新增 `agentteams-03-ingested-inputs-never-dispatched.md`），均**尚未提交**，在 `docs/upstream-issues/`
