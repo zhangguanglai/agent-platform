@@ -1,0 +1,22 @@
+{
+  "app": "chip-deep",
+  "updated_at": "2026-12-06T02:55:41+00:00",
+  "items": {
+    "zhangguanglai/chip-deep#6": {
+      "key": "zhangguanglai/chip-deep#6",
+      "number": 6,
+      "title": "[intake-demo] 新增越权路径拒绝用例",
+      "url": "https://github.com/zhangguanglai/chip-deep/issues/6",
+      "state": "dropped",
+      "labels": [
+        "agent:ready"
+      ],
+      "github_updated_at": "2026-12-06T02:53:35Z",
+      "updated_at": "2026-12-06T02:55:32+00:00",
+      "spec": "tasks/backlog/chip-deep/zhangguanglai-chip-deep-6.md",
+      "dispatched_at": "2026-12-06T02:54:00+00:00",
+      "task_id": "task-a33790e5f2d90917c6b73fa9def78933",
+      "notified_at": "2026-12-06T02:55:41+00:00"
+    }
+  }
+}

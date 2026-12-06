@@ -28,6 +28,10 @@ python scripts/repo_sync.py --repo D:\MyWorkspace\chip-deep --workers all --pyte
 python scripts/repo_sync.py --workers all --status   # 只查各 worker 的仓库与 pytest 状态
 python scripts/repo_bridge.py --worker python-dev --task task-0006            # 抽 worker 侧改动（默认 dry-run）
 python scripts/repo_bridge.py --worker python-dev --task task-0006 --apply --pr   # 应用到宿主仓并开 PR
+python scripts/intake.py --list                 # 看 backlog（GitHub Issues → 平台需求的记录）
+python scripts/intake.py --pull                 # 拉取带 agent:ready 标签的 issue（dry-run）
+python scripts/intake.py --pull --apply --limit 3   # 真发：写 spec + 交给 Manager
+python scripts/intake.py --status --comment     # 用平台任务状态回填 backlog，并把任务号写回 issue
 ```
 
 应用资源清单（先 Worker → Team → Human）：
