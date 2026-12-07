@@ -799,8 +799,13 @@ python scripts/smoke.py
       （cancellation `902aad5c…`），并按原需求重新向 leader 发起。
     - 未解决：leader 收到新请求后 `inference.begin` 长跑（CPU 100%+、无 tool 事件、无 end），
       网关实测正常，已 `agt worker sleep` 止损；下一步按「harness 会话恢复 + 模型调用」方向查。
-    - 建议：token 续期要做成平台能力（controller 定时刷新 SA token volume，或 worker 恢复前重读并申请新 token），
-      否则任何 worker 运行满 1 小时后都会进入「恢复恒 401」的不可用状态。
+    - 已实现兜底（2026-12-07）：`scripts/rotate_worker_tokens.py` 读每个 worker 的 JWT `exp`，
+      余量低于阈值时用 `agt update worker --name <w> --image <当前镜像>` 重建容器换新 token；
+      默认 dry-run、跳过有 `in_progress` 任务的团队、单次最多重建 2 个、只打印 `exp` 不打印 token。
+      配套 `scripts/rotate_worker_tokens.cmd` + Windows 计划任务 `AgentPlatform-RotateWorkerTokens`
+      （每 15 分钟一次），日志 `.tmp/token-rotation-last.json`；runbook 见 `runbooks/rotate-worker-tokens.md`。
+    - 尚未做根因修复：controller 的 `AGENTTEAMS_AUTH_TOKEN_EXPIRATION_SECONDS`（默认 3600）才是源头，
+      调大或让 controller 滚动刷新需要重建 controller 容器/等上游，超出本仓「不改上游」边界。
 
 以上第 7–33 条的处置原则见 `docs/adr/0002-upstream-defect-handling.md`：默认停在 L1（配置绕行），
 L2（补丁）只给 `prepare-skills` 竞态与「跳过分支加一行 trace」留了口子。上游 issue 草稿现有 5 份
@@ -1082,10 +1087,9 @@ P2 的当前入口是“S-001 闭环不通过”（见 §7 P2.2 与 §6.1 第 7�
 9. ~~GitHub 访问方式~~ ✅ 已定并跑通：GitHub App + token，取环境变量 `github_pat`；权限补齐后 PR #1 已开出且 CI 全绿。
 10. **PR #1 谁来合**：`main` 受保护、CI 已过，合并是人类的动作（Agent 不自动合并）。
 11. **`ai/bootstrap-platform` 是否作为长期分支策略**：后续每个平台改动都走 `ai/<change>` + PR，还是要一个 `platform-backlog` 分支？
-12. **worker token 续期方式**（§6.1 第 35 条）：A) 等上游 controller 定时刷新 token volume；
-    B) 平台侧加轮换脚本（定时重建 token 并重启 worker）；
-    C) 每次任务前 `agt update worker --image` 强制重建（会中断会话）。
-    当前应急用 C，建议补 B。
+12. ~~worker token 续期方式~~ ✅ 已按 B 落地：`scripts/rotate_worker_tokens.py` + 计划任务
+    `AgentPlatform-RotateWorkerTokens`（15 分钟一次，见 `runbooks/rotate-worker-tokens.md`）。
+    根因修复（调大 `AGENTTEAMS_AUTH_TOKEN_EXPIRATION_SECONDS` 或 controller 滚动刷新）仍待上游。
 10. **新问题**：S-001 暴露的 Leader 收口缺陷（§6.1 第 9、10 条）要不要改上游（给 AgentTeams 提 issue 或打补丁）？不改就只能靠人工唤醒与人工推进节点。
 
 ---
