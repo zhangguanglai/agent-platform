@@ -41,7 +41,7 @@
 | Team | `trading-squad` |
 | Matrix Space | 同名 `trading-squad`（一个应用一个 Space） |
 | Consumer / MinIO 前缀 | `trading-squad` / `trading-squad/`（与 chip-deep 的 `chipdeep-squad` 同一套规则） |
-| Worker（**6 个**，2026-12-07 定） | `trading-lead`（Leader）、`backend-dev`、`research-dev`、`frontend-dev`、`verifier`、`code-reviewer` |
+| Worker（**6 个**，2026-12-07 定） | `ta-lead`（Leader）、`ta-backend-dev`、`ta-research-dev`、`ta-frontend-dev`、`ta-verifier`、`ta-code-reviewer` |
 | repos[] | **单仓**：一条 `tradingagents`（`role: primary`，容器内 `./tradingagents`），`frontend/` 作为目录随它同步；若将来前端独立成仓，再加 `web`（`role: secondary`） |
 | 技能 | 6 个：`tradingagents-{guardrails,backend,research,frontend,verification,review}`（guardrails 与 `chipdeep-guardrails` **语义相反**，不能复用） |
 | eval | `S-002`：只读汇报 HEAD + 最近 3 条提交 + pytest 收集数 |
@@ -49,15 +49,15 @@
 
 | Worker | 职责边界 | 主要原因 |
 |:--|:--|:--|
-| `trading-lead` | 接单、分层拆 DAG、派发、汇总验收 | 前后端/研究三层的拆解与验收口径必须由 Leader 统一 |
-| `backend-dev` | `api/**`、`scheduler/**`、`migrations/**` | 接口契约、迁移、调度幂等需要专门角色 |
-| `research-dev` | `tradingagents/**`（graph / dataflows / prompts / llm_clients / chip_deep） | 研究结论可复现是 TA 的独有风险，不能和接口改动混在一起评审 |
-| `frontend-dev` | `frontend/src/**` | React/TS 门禁（lint + tsc）与后端完全不同 |
-| `verifier` | 只读，跑全量门禁 | 独立复跑，区分通过/失败/未验证 |
-| `code-reviewer` | 只读 diff | 同时看契约、可复现与类型安全，不合并 |
+| `ta-lead` | 接单、分层拆 DAG、派发、汇总验收 | 前后端/研究三层的拆解与验收口径必须由 Leader 统一 |
+| `ta-backend-dev` | `api/**`、`scheduler/**`、`migrations/**` | 接口契约、迁移、调度幂等需要专门角色 |
+| `ta-research-dev` | `tradingagents/**`（graph / dataflows / prompts / llm_clients / chip_deep） | 研究结论可复现是 TA 的独有风险，不能和接口改动混在一起评审 |
+| `ta-frontend-dev` | `frontend/src/**` | React/TS 门禁（lint + tsc）与后端完全不同 |
+| `ta-verifier` | 只读，跑全量门禁 | 独立复跑，区分通过/失败/未验证 |
+| `ta-code-reviewer` | 只读 diff | 同时看契约、可复现与类型安全，不合并 |
 
 为什么不是照抄 chip-deep 的 5 人：chip-deep 只有 Python 单栈且产出是「工程改动」；
-TA 是双栈 + 研究流水线，`research-dev` 与 `frontend-dev` 必须独立，否则「谁改结论、谁验结论」
+TA 是双栈 + 研究流水线，`ta-research-dev` 与 `ta-frontend-dev` 必须独立，否则「谁改结论、谁验结论」
 会被同一个 Worker 同时承担。
 
 ## 3. guardrails 的差异（不能照抄 chip-deep）

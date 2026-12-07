@@ -62,6 +62,14 @@ def mutate_duplicate_worker(root: Path) -> None:
     dump(dst, doc)
 
 
+def mutate_cross_profile_worker_name(root: Path) -> None:
+    """Reuse another app's Worker name. Names are global on the platform."""
+    src = root / "profiles" / "tradingagents" / "workers" / "ta-verifier.yaml"
+    doc = load(src)
+    doc["metadata"]["name"] = "dev-lead"  # chip-deep already owns dev-lead
+    dump(root / "profiles" / "tradingagents" / "workers" / "dev-lead.yaml", doc)
+
+
 def mutate_leader_missing(root: Path) -> None:
     """Point the team at a leader that does not exist as a Worker."""
     path = root / "profiles" / "chip-deep" / "team.yaml"
@@ -130,6 +138,7 @@ def mutate_repo_branch_pattern(root: Path) -> None:
 
 CASES = [
     ("render.py", "duplicate worker name", mutate_duplicate_worker, "duplicate"),
+    ("render.py", "worker name reused across profiles", mutate_cross_profile_worker_name, "already used by profile"),
     ("render.py", "team leader not in workers", mutate_leader_missing, "team_leader"),
     ("render.py", "unknown skill reference", mutate_unknown_skill, "unknown skill"),
     ("render.py", "image not pinned by digest", mutate_unpinned_image, "digest-pinned"),

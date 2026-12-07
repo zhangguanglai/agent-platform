@@ -741,7 +741,21 @@ python scripts/smoke.py
       但回复已由 0008 兜底投递，不影响用户；日志里看到即可忽略。
     - 结论：**对话轨 + 任务轨都已闭环**；`release_stale_pending.py` 与「重建 Worker」都降级为异常处置手段。
 
-以上第 7–31 条的处置原则见 `docs/adr/0002-upstream-defect-handling.md`：默认停在 L1（配置绕行），
+32. **Worker 名全局唯一：一次 apply 覆盖了 chip-deep 的 verifier（2026-12-07）**
+    - 现象：TA 的 `verifier` / `code-reviewer` 与 chip-deep 同名，`agt apply -f build/tradingagents/agentteams.yaml`
+      报 `HTTP 400: Worker verifier is already a member of Team chipdeep-squad`；但之前同批的
+      `worker/verifier configured` 已经**把 chip-deep 的同名 Worker 改成 TA 身份与技能**——同名资源是修改不是冲突。
+    - 恢复：删掉误建的 `trading-lead/backend-dev/research-dev/frontend-dev` → 重 apply
+      `build/chip-deep/agentteams.yaml` → chip-deep `verifier`/`code-reviewer` 身份与 `chipdeep-*` 技能复原；
+      TA 全部改名 `ta-*` 后重新 apply。
+    - 防再犯：`scripts/render.py` 新增 `check_unique_worker_names()`（跨 profile 重名报 error），
+      `scripts/selftest.py` 新增用例「worker name reused across profiles」；`render --check` 11 项全 PASS。
+    - 技能下发（同次踩到）：`agt skill publish -f` 只进资产目录，Worker 仍报
+      `Worker skill not found ... (Worker copy missing)`；有效路径是把技能目录放到 controller
+      `/root/worker-skills/` → 重 apply 清 warning → `agt worker sleep` + `ensure-ready` 重启，
+      物化到 `/root/agentteams-fs/agents/<worker>/skills/`。6 个 `ta-*` 已逐个验证。
+
+以上第 7–32 条的处置原则见 `docs/adr/0002-upstream-defect-handling.md`：默认停在 L1（配置绕行），
 L2（补丁）只给 `prepare-skills` 竞态与「跳过分支加一行 trace」留了口子。上游 issue 草稿现有 5 份
 （新增 `agentteams-03-ingested-inputs-never-dispatched.md`），均**尚未提交**，在 `docs/upstream-issues/`
 （清单见该目录 README）；提交后要把 issue 链接补回本表第 7–10 条。
@@ -824,7 +838,7 @@ L2（补丁）只给 `prepare-skills` 竞态与「跳过分支加一行 trace」
      重启后 3 分钟日志无 `inference.failed` / `refusing to replace`；`smoke.py` 0 error / 0 warning。
    - 回滚：`git revert` 该提交 → `render.py` → `agt apply` → `sleep`/`wake`（身份是纯文本，无状态迁移）。
 
-### P3：接入 tradingagents —— 🟡 配置面已落（2026-12-07），待上线
+### P3：接入 tradingagents —— ✅ 已上线（2026-12-07，6/6 Running，`trading-squad` Active）
 
 设计已落盘，实施拆成 7 个 issue，按依赖顺序推进：
 
@@ -838,14 +852,27 @@ L2（补丁）只给 `prepare-skills` 竞态与「跳过分支加一行 trace」
   [#35 profile](https://github.com/zhangguanglai/agent-platform/issues/35) →
   [#36 S-002](https://github.com/zhangguanglai/agent-platform/issues/36)
 
-**#35 已落（配置面，未 apply）**：`profiles/tradingagents/`（`profile.yaml` +
+**#35 已落并已 apply**：`profiles/tradingagents/`（`profile.yaml` +
 6 个 `workers/*.yaml` + `team.yaml` + `human.yaml`）+ 6 个技能
 `skills/src/tradingagents-*`；`render --check` 渲染出
 `build/tradingagents/agentteams.yaml`（6 Worker → Team → Human）。
-小队是 **6 人**：`trading-lead`、`backend-dev`、`research-dev`、`frontend-dev`、
-`verifier`、`code-reviewer`；租户 `trading-squad` / `trading-squad` / `trading-squad/`。
+小队是 **6 人**：`ta-lead`、`ta-backend-dev`、`ta-research-dev`、`ta-frontend-dev`、
+`ta-verifier`、`ta-code-reviewer`；租户 `trading-squad` / `trading-squad` / `trading-squad/`。
 
-上线前必须解决 **依赖现状「先 B 后 A」**：Worker 容器里没有 TA 的 Python 依赖
+上线记录（2026-12-07）：
+
+1. Worker 名在平台上**全局唯一**。首次 apply 用了 `verifier` / `code-reviewer`，
+   把 chip-deep 的同名 Worker 覆盖成 TA 身份（`agt apply` 对同名资源是修改而非报错）。
+   已全部改名 `ta-*`，`render.py` 增加跨 profile 重名检查，`selftest` 增加对应用例；
+   chip-deep 的 `verifier` / `code-reviewer` 已用 `build/chip-deep/agentteams.yaml` 恢复。
+2. `agt skill publish -f` 只写资产目录，Worker 仍报 `Worker skill not found`。
+   实际生效的是把 `skills/src/tradingagents-*` 放到 controller `/root/worker-skills/`，
+   重 `agt apply` 清 warning，再 `agt worker sleep`+`ensure-ready` 重启，
+   技能才会物化到 `/root/agentteams-fs/agents/<worker>/skills/`。
+3. 验收：6/6 Running、6 个 identity 均含 TA 运行约束、`skillWarnings` 为空、
+   `/skills/` 各物化 2 个技能；chip-deep 5 个 Worker 未受影响。
+
+上线后必须解决的仍是 **依赖现状「先 B 后 A」**：Worker 容器里没有 TA 的 Python 依赖
 （langchain/langgraph/pandas 等 26 个）与前端 `node_modules`，容器内跑不了
 `pytest` / `npm run lint` / `npx tsc --noEmit`。当前验收走宿主 bridge
 （`repo_bridge.py` + 宿主 venv）；依赖镜像（A）作为后续任务。
