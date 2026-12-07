@@ -20,7 +20,7 @@ NOW = datetime.now(timezone.utc)
 ACTIVE = {
     "id": "exec-x",
     "status": "in_progress",
-    "assignedTo": "@python-dev:matrix-local.agentteams.io:18080",
+    "assignedTo": "@chipdeep-python-dev:matrix-local.agentteams.io:18080",
     "assignedAt": (NOW - timedelta(minutes=25)).isoformat(timespec="seconds").replace("+00:00", "Z"),
 }
 

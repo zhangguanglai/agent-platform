@@ -119,7 +119,7 @@ def suspension(events: list[dict], window: float = SUSPEND_MINUTES,
     """最后一次 inference.begin 之后没有任何 tool.begin / inference.end，且已超窗口。
 
     这种卡法进程还活着、`agt worker status` 还是 Running，但推理不会有下文；
-    重启 worker 不会自愈（TASK-0006 在 python-dev 上实测）。
+    重启 worker 不会自愈（TASK-0006 在 chipdeep-python-dev 上实测）。
     """
     begins = [(i, event_time(e)) for i, e in enumerate(events) if e.get("event") == "inference.begin"]
     begins = [(i, t) for i, t in begins if t]

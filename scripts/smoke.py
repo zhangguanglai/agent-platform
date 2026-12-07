@@ -103,15 +103,20 @@ def all_images(lock: dict) -> dict[str, str]:
     return flat
 
 
-PROFILE_PATH = ROOT / "profiles" / "chip-deep" / "profile.yaml"
+PROFILES_DIR = ROOT / "profiles"
 
 
-def load_profile(checks: Checks) -> dict:
-    try:
-        return yaml.safe_load(PROFILE_PATH.read_text(encoding="utf-8")) or {}
-    except Exception as exc:  # noqa: BLE001
-        checks.fail("profile.yaml", f"cannot read: {exc}")
-        return {}
+def load_profiles(checks: Checks) -> list[dict]:
+    """Every application profile is a tenant: one Team, one Worker set, one tenancy trio."""
+    docs = []
+    for path in sorted(PROFILES_DIR.glob("*/profile.yaml")):
+        try:
+            docs.append(yaml.safe_load(path.read_text(encoding="utf-8")) or {})
+        except Exception as exc:  # noqa: BLE001
+            checks.fail(f"profiles/{path.parent.name}/profile.yaml", f"cannot read: {exc}")
+    if not docs:
+        checks.fail("profiles", "no profiles/*/profile.yaml found")
+    return docs
 
 
 def load_lock(checks: Checks) -> dict | None:
@@ -142,7 +147,6 @@ def check_containers(lock: dict, checks: Checks) -> None:
         return
     running = {ln.strip() for ln in proc.stdout.splitlines() if ln.strip()}
     core = [c for c in expected if not c.startswith("agentteams-worker-")]
-    worker_containers = [c for c in expected if c.startswith("agentteams-worker-")]
 
     missing_core = [c for c in core if c not in running]
     if missing_core:
@@ -152,10 +156,13 @@ def check_containers(lock: dict, checks: Checks) -> None:
 
     # Workers scale to zero while idle: a missing worker container is expected only while
     # its Worker is Sleeping, and a Sleeping worker must not be reported as a failure.
+    # The live worker list is the source of truth: names change when a squad is renamed,
+    # and the lock's expectedContainers only needs to cover the long-lived control plane.
     doc = agt_json("workers", checks)
     phases = {
         f"agentteams-worker-{w.get('name')}": w.get("phase") for w in (doc or {}).get("workers", [])
     }
+    worker_containers = list(phases)
     unknown = [c for c in worker_containers if c not in running and c not in phases]
     crashed = [
         c
@@ -175,7 +182,8 @@ def check_containers(lock: dict, checks: Checks) -> None:
 
     # The tracing stack (observability/tracing/) is a separate compose project on the same
     # network; it is deliberate, not drift, so it must not dilute the "unexpected" signal.
-    known_extra_prefixes = ("agentteams-tracing-",)
+    # Worker containers are covered by the worker checks above (live names, scale-to-zero).
+    known_extra_prefixes = ("agentteams-tracing-", "agentteams-worker-")
     extra = sorted(
         c
         for c in running
@@ -206,57 +214,81 @@ def check_digests(lock: dict, checks: Checks) -> None:
             checks.fail(f"digest {name}", f"local repo digest does not match lock ({digests})")
 
 
-def check_workers(lock: dict, profile: dict, checks: Checks) -> None:
+def check_workers(lock: dict, profiles: list[dict], checks: Checks) -> None:
     doc = agt_json("workers", checks)
     if doc is None:
         return
     workers = {w.get("name"): w for w in doc.get("workers", [])}
-    team = profile.get("spec", {}).get("team")
-    expected_names = list(profile.get("spec", {}).get("workers") or [])
-    if expected_names:
+    bad: list[str] = []
+    sleeping: list[str] = []
+    expected_total = 0
+    for profile in profiles:
+        spec = profile.get("spec", {})
+        squad = spec.get("squad") or profile.get("metadata", {}).get("name", "?")
+        team = spec.get("team")
+        expected_names = list(spec.get("workers") or [])
+        expected_total += len(expected_names)
         missing = [n for n in expected_names if n not in workers]
         if missing:
-            checks.fail("workers present", f"missing: {missing}")
-        else:
-            checks.ok("workers present", f"{len(expected_names)}/{len(expected_names)}")
-    bad = []
-    sleeping = []
+            bad.append(f"{squad} missing workers: {missing}")
+        for name in expected_names:
+            w = workers.get(name)
+            if not w:
+                continue
+            phase = w.get("phase")
+            state = w.get("containerState")
+            # Sleeping is the idle state of this deployment (containers scale to zero); only
+            # Running requires a live container.
+            if phase == "Sleeping" and state in (None, "", "exited", "stopped"):
+                sleeping.append(name)
+            elif phase != "Running" or state != "running":
+                bad.append(f"{name}={phase}/{state}")
+            if w.get("skillWarnings"):
+                bad.append(f"{name} skillWarnings={w.get('skillWarnings')}")
+            if team and w.get("team") != team:
+                bad.append(f"{name} team={w.get('team')} != {team}")
+    # A worker whose team the platform does not know about is drift too.
+    known = {profile.get("spec", {}).get("team") for profile in profiles}
     for name, w in workers.items():
-        phase = w.get("phase")
-        state = w.get("containerState")
-        # Sleeping is the idle state of this deployment (containers scale to zero); only
-        # Running requires a live container.
-        if phase == "Sleeping" and state in (None, "", "exited", "stopped"):
-            sleeping.append(name)
-        elif phase != "Running" or state != "running":
-            bad.append(f"{name}={phase}/{state}")
-        if w.get("skillWarnings"):
-            bad.append(f"{name} skillWarnings={w.get('skillWarnings')}")
-        if team and w.get("team") != team:
-            bad.append(f"{name} team={w.get('team')} != {team}")
+        if w.get("team") and w.get("team") not in known:
+            bad.append(f"{name} team={w.get('team')} not in any profile")
     if bad:
         checks.fail("workers healthy", "; ".join(bad)[:400])
     else:
-        detail = f"{len(workers)} workers healthy, no skillWarnings"
+        detail = (
+            f"{expected_total}/{expected_total} workers healthy across {len(profiles)} squads, "
+            "no skillWarnings"
+        )
         if sleeping:
             detail += f" ({len(sleeping)} sleeping: {', '.join(sorted(sleeping))})"
         checks.ok("workers healthy", detail)
 
 
-def check_teams(lock: dict, profile: dict, checks: Checks) -> None:
+def check_teams(lock: dict, profiles: list[dict], checks: Checks) -> None:
     doc = agt_json("teams", checks)
     if doc is None:
         return
-    team_name = profile.get("spec", {}).get("team")
     teams = {t.get("name") or t.get("teamName"): t for t in doc.get("teams", [])}
-    team = teams.get(team_name)
-    if not team:
-        checks.fail("team", f"{team_name!r} not found (have {sorted(teams)})")
-        return
-    checks.ok("team", f"{team_name} phase={team.get('phase')}")
-    expected_leader = profile.get("spec", {}).get("leader")
-    if expected_leader and team.get("leaderName") != expected_leader:
-        checks.fail("team leader", f"{team.get('leaderName')} != {expected_leader}")
+    bad: list[str] = []
+    for profile in profiles:
+        spec = profile.get("spec", {})
+        team_name = spec.get("team")
+        if not team_name:
+            continue
+        team = teams.get(team_name)
+        if not team:
+            bad.append(f"{team_name!r} not found")
+            continue
+        if team.get("phase") != "Active":
+            bad.append(f"{team_name} phase={team.get('phase')}")
+        expected_leader = spec.get("leader")
+        if expected_leader and team.get("leaderName") != expected_leader:
+            bad.append(f"{team_name} leader={team.get('leaderName')} != {expected_leader}")
+    if bad:
+        checks.fail("teams", "; ".join(bad)[:400])
+    else:
+        names = ", ".join(sorted(t.get("name") or t.get("teamName") for t in doc.get("teams", [])))
+        checks.ok("teams", f"{len(profiles)} squads Active ({names})")
 
 
 def check_manager(lock: dict, checks: Checks) -> None:
@@ -388,14 +420,14 @@ def main(argv: list[str] | None = None) -> int:
     check_intake_regression(checks)
     check_closure_watch_logic(checks)
     lock = load_lock(checks)
-    profile = load_profile(checks)
+    profiles = load_profiles(checks)
     if lock:
         check_lock_shape(lock, checks)
         if not args.offline:
             check_containers(lock, checks)
             check_digests(lock, checks)
-            check_workers(lock, profile, checks)
-            check_teams(lock, profile, checks)
+            check_workers(lock, profiles, checks)
+            check_teams(lock, profiles, checks)
             check_manager(lock, checks)
             check_dashboard(lock, checks)
             check_builtin_skills(checks)

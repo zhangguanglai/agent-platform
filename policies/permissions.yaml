@@ -15,7 +15,7 @@ spec:
   principals:
     human:
       kind: human
-      matrixUserId: "@rd-owner:matrix-local.agentteams.io:18080"
+      matrixUserId: "@chipdeep-owner:matrix-local.agentteams.io:18080"
       permissionLevel: 2
       description: 唯一的最终审批者：合并、发布、数据变更、凭证与生产权限。
     manager:

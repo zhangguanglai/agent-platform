@@ -17,7 +17,7 @@ python scripts/smoke.py --offline         # 静态门禁
 
 ```powershell
 python scripts/render.py --app chip-deep
-# 产物：build/chip-deep/agentteams.yaml（7 个 doc，按 Worker* → Team → Human 排序）
+# 产物：build/chipdeep/agentteams.yaml（7 个 doc，按 Worker* → Team → Human 排序）
 ```
 
 ## 3. 技能包
@@ -57,7 +57,7 @@ docker cp skills/src/chipdeep-guardrails agentteams-controller:/root/worker-skil
 ## 4. 应用
 
 ```powershell
-docker cp build/chip-deep/agentteams.yaml agentteams-controller:/tmp/app.yaml
+docker cp build/chipdeep/agentteams.yaml agentteams-controller:/tmp/app.yaml
 docker exec agentteams-controller sh -c "agt apply -f /tmp/app.yaml"
 ```
 

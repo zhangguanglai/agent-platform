@@ -16,13 +16,13 @@ spec:
     name: admin
     matrixUserId: '@admin:matrix-local.agentteams.io:18080'
   workerMembers:
-  - name: dev-lead
+  - name: chipdeep-lead
     role: team_leader
-  - name: repo-analyst
+  - name: chipdeep-repo-analyst
     role: worker
-  - name: python-dev
+  - name: chipdeep-python-dev
     role: worker
-  - name: verifier
+  - name: chipdeep-verifier
     role: worker
-  - name: code-reviewer
+  - name: chipdeep-code-reviewer
     role: worker

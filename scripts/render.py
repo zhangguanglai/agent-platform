@@ -3,7 +3,7 @@
 Usage
 -----
     python scripts/render.py --check                 # validate only (CI gate)
-    python scripts/render.py --app chip-deep         # write build/chip-deep/agentteams.yaml
+    python scripts/render.py --app chip-deep         # write build/chipdeep/agentteams.yaml
     python scripts/render.py --list                  # list profiles
 
 Design notes
@@ -61,6 +61,20 @@ REQUIRED_PROFILE_KEYS = (
     "workers",
 )
 TENANCY_KEYS = ("matrixSpace", "gatewayConsumer", "minioPrefix")
+
+# 命名规范（docs/naming.md v1，ADR-0004）：squad id 无连字符，worker = <squad>-<role>。
+# squad 名是全局命名空间的最左段，连字符只出现在 role 里，第一个 '-' 即归属边界。
+SQUAD_RE = re.compile(r"^[a-z][a-z0-9]{2,23}$")
+WORKER_ROLES = (
+    "lead",
+    "backend-dev",
+    "frontend-dev",
+    "python-dev",
+    "research-dev",
+    "repo-analyst",
+    "verifier",
+    "code-reviewer",
+)
 
 # 多仓模型（ADR-0003）：一个应用可以有 N 个仓，但任务仍一次只改一个仓。
 REPO_ID_RE = re.compile(r"^[a-z][a-z0-9-]{1,30}$")
@@ -444,6 +458,7 @@ def validate_profile(path: Path, lock: dict, builtin: set[str], report: Report) 
 
     # ---- human ---------------------------------------------------------
     human_doc = None
+    human_name: str | None = None
     human_path = path / "human.yaml"
     if human_path.is_file():
         try:
@@ -455,6 +470,7 @@ def validate_profile(path: Path, lock: dict, builtin: set[str], report: Report) 
             if human.get("kind") != "Human":
                 report.error(f"{where}/human.yaml", f"kind must be Human, got {human.get('kind')!r}")
             hname = (human.get("metadata") or {}).get("name")
+            human_name = hname
             if spec.get("human") and hname != spec.get("human"):
                 report.error(f"{where}/human.yaml", f"human {hname!r} != profile human {spec.get('human')!r}")
             hspec = human.get("spec") or {}
@@ -465,6 +481,9 @@ def validate_profile(path: Path, lock: dict, builtin: set[str], report: Report) 
             human_doc = (human_path, human)
     elif spec.get("human"):
         report.warn(f"{where}/human.yaml", f"profile declares human {spec.get('human')!r} but file is missing")
+
+    # ---- naming standard (docs/naming.md v1, ADR-0004) ------------------
+    check_naming(app, spec, by_name, team_name, human_name, report)
 
     # ---- secret scan ---------------------------------------------------
     for p in [path / "profile.yaml", *[f for f, _ in worker_docs], team_path, human_path]:
@@ -508,6 +527,73 @@ def render_bundle(bundle: Bundle, lock: dict) -> str:
     return "\n".join(chunks)
 
 
+def check_naming(
+    app: str,
+    spec: dict,
+    by_name: dict[str, dict],
+    team_name: str | None,
+    human_name: str | None,
+    report: Report,
+) -> None:
+    """Enforce docs/naming.md v1 (ADR-0004).
+
+    Worker names live in one global namespace on the platform, so the name itself
+    has to carry the owning squad. Every check here is a hard error: a renaming
+    mistake is exactly what overwrote chip-deep's verifier in HANDOFF §6.1 #32.
+    """
+
+    where = f"profiles/{app}"
+    if not SQUAD_RE.match(app):
+        report.error(
+            where,
+            f"naming: squad id {app!r} must match ^[a-z][a-z0-9]{{2,23}}$ (no hyphens; "
+            "hyphens belong to the role, e.g. chipdeep-code-reviewer)",
+        )
+    if spec.get("appId") != app:
+        report.error(where, f"naming: spec.appId {spec.get('appId')!r} must equal the profile directory name {app!r}")
+
+    expect_team = f"{app}-squad"
+    if spec.get("team") != expect_team:
+        report.error(where, f"naming: spec.team must be {expect_team!r}, got {spec.get('team')!r}")
+    if team_name and team_name != expect_team:
+        report.error(f"{where}/team.yaml", f"naming: team name must be {expect_team!r}, got {team_name!r}")
+
+    tenancy = spec.get("tenancy") or {}
+    for key in ("matrixSpace", "gatewayConsumer"):
+        if tenancy.get(key) != expect_team:
+            report.error(where, f"naming: tenancy.{key} must equal the team name {expect_team!r}")
+    if tenancy.get("minioPrefix") != f"{expect_team}/":
+        report.error(where, f"naming: tenancy.minioPrefix must be {expect_team + '/'!r}")
+
+    expect_leader = f"{app}-lead"
+    if spec.get("leader") != expect_leader:
+        report.error(where, f"naming: spec.leader must be {expect_leader!r}, got {spec.get('leader')!r}")
+    if spec.get("human") and spec.get("human") != f"{app}-owner":
+        report.error(where, f"naming: spec.human must be {app}-owner, got {spec.get('human')!r}")
+    if human_name and human_name != f"{app}-owner":
+        report.error(f"{where}/human.yaml", f"naming: human name must be {app}-owner, got {human_name!r}")
+
+    prefix = f"{app}-"
+    if expect_leader not in by_name:
+        report.error(where, f"naming: leader {expect_leader!r} has no workers/{expect_leader}.yaml")
+    for name, doc in by_name.items():
+        if not name.startswith(prefix):
+            report.error(f"{where}/workers/{name}.yaml", f"naming: worker name must start with {prefix!r}")
+            continue
+        role = name[len(prefix):]
+        if role not in WORKER_ROLES:
+            report.error(
+                f"{where}/workers/{name}.yaml",
+                f"naming: role {role!r} is not in the allowlist {WORKER_ROLES}",
+            )
+        for skill in (doc.get("spec") or {}).get("skills") or []:
+            if (SKILLS_SRC / str(skill)).is_dir() and not str(skill).startswith(prefix):
+                report.error(
+                    f"{where}/workers/{name}.yaml",
+                    f"naming: local skill {skill!r} must start with {prefix!r}",
+                )
+
+
 def check_unique_worker_names(profile_dirs: list[Path], report: Report) -> None:
     """Worker names are global on the platform, not scoped to a Team.
 
@@ -533,7 +619,7 @@ def check_unique_worker_names(profile_dirs: list[Path], report: Report) -> None:
                 report.error(
                     f"profiles/{path.name}/workers/{wf.name}",
                     f"worker name {name!r} is already used by profile {owner[name]!r}; "
-                    "worker names are global — prefix them with the app (e.g. ta-verifier)",
+                    "worker names are global — prefix them with the app (e.g. tradingagents-verifier)",
                 )
             else:
                 owner.setdefault(name, path.name)

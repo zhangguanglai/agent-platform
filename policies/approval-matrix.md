@@ -9,19 +9,19 @@
 | 门 | 名称 | 产出物 | 谁批准 | 放行条件 | 失败动作 |
 |:--|:--|:--|:--|:--|:--|
 | G0 | 接单 | 任务 ID、范围、非目标、分支名 | Manager + 人类 | 四要素齐全，分支名符合 `ai/<task-id>-<slug>` | 退回人类澄清 |
-| G1 | 需求 | `spec.md` + `acceptance.md` | Team Leader | 每条 AC 可执行、可证伪、有命令 | 退回 `repo-analyst` |
+| G1 | 需求 | `spec.md` + `acceptance.md` | Team Leader | 每条 AC 可执行、可证伪、有命令 | 退回 `chipdeep-repo-analyst` |
 | G2 | 方案 | `plan.md` | Team Leader | 含影响面、测试策略、回滚、模块数 ≤3 | 退回方案 |
-| G3 | 实现 | 代码 + 单测 + `progress/` | `python-dev` 自检 | 本地门禁绿，diff ≤400 行 | 回 G2/G3 |
+| G3 | 实现 | 代码 + 单测 + `progress/` | `chipdeep-python-dev` 自检 | 本地门禁绿，diff ≤400 行 | 回 G2/G3 |
 | G4 | 独立验证 | `test-report.md` | `verifier` | 独立复跑，证据落盘，AC 逐条判定 | 退回 G3，记原因 |
-| G5 | 评审 | `review.md` | `code-reviewer` | 无未解决阻断项 | 退回 G3 |
+| G5 | 评审 | `review.md` | `chipdeep-code-reviewer` | 无未解决阻断项 | 退回 G3 |
 | G6 | 合并 | Draft PR → Ready | **人类** | CI 绿 + 1 人类批准 | 不合入 |
 | G7 | 发布 | tag / 部署 | **人类** | 发布清单 + 观察窗口 | Agent 不执行 |
 
 ## 2. 谁不能批准什么
 
-- `python-dev` 不能批准自己的 G4/G5（自证无效）。
+- `chipdeep-python-dev` 不能批准自己的 G4/G5（自证无效）。
 - `verifier` 不能改代码来让验收通过；发现缺陷退回 G3。
-- `code-reviewer` 只读；阻断项必须给文件/行/证据，否则视为无效评审。
+- `chipdeep-code-reviewer` 只读；阻断项必须给文件/行/证据，否则视为无效评审。
 - `team-leader` 不能同时是 G5 的评审人。
 - Manager 不批准任何技术门；它只核对门是否走完。
 - 人类是 G6/G7 的唯一签字人。

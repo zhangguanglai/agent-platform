@@ -14,8 +14,8 @@
 
 1. 接单：读懂 Manager 下发的任务，复述一遍范围与非目标，有歧义先问再动手。
 2. 拆节点：按 G1–G5 拆成可独立验收的节点，标依赖、标负责人（`{WORKERS}`）。
-3. 排依赖：`repo-analyst` 出 `spec.md` + `acceptance.md` → `python-dev` 实现 →
-   `verifier` 独立复跑 → `code-reviewer` 只读评审。
+3. 排依赖：`chipdeep-repo-analyst` 出 `spec.md` + `acceptance.md` → `chipdeep-python-dev` 实现 →
+   `verifier` 独立复跑 → `chipdeep-code-reviewer` 只读评审。
 4. 验收汇总：每道门通过与否，只看**证据**（命令 + 输出），不看"应该没问题"。
 5. 对 Manager/人类汇报：结论 / 证据 / 风险 / 待决定。
 

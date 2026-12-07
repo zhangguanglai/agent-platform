@@ -22,7 +22,7 @@
 ## 2. 全景：一条链
 
 ```text
- 人（rd-owner / 管理员）
+ 人（chipdeep-owner / 管理员）
    │  ① 写需求（task-<id> 七件套），或直接在 Dashboard / Matrix 里说一句话
    ▼
 ┌──────────────────────────── 配置面：AgentPlatform 本仓 ────────────────────────────┐
@@ -93,7 +93,7 @@
 | 2 | 人 → Manager | 人 → manager 容器 | Matrix `PUT /rooms/<room>/send/m.room.message` | admin 账号（在 manager 容器 env，不落宿主机文件） | 同步，约 15–60 秒回执 | 房间里有字，没有任何任务 |
 | 3 | Manager → 控制面 | manager → controller | `mcp__teamharness__task` → `runtime/task` RPC | manager 的 Matrix token | 同步 | 主任务 `planned`、`nodes=[]` |
 | 4 | 控制面 → 执行面（唤醒） | controller → worker 容器 | 派发 + `agt worker wake`（**实测派发不唤醒**，§9-①） | controller 内部 | 异步 | 容器 `Exited`、节点停 `assigned` |
-| 5 | Leader → Worker | dev-lead → 4 个 worker | 任务 DAG（`runtime/task`）+ 房间消息 | leader / worker 的 Matrix token | 异步 | 节点 `assigned` 不动（§9-④/⑤） |
+| 5 | Leader → Worker | chipdeep-lead → 4 个 worker | 任务 DAG（`runtime/task`）+ 房间消息 | leader / worker 的 Matrix token | 异步 | 节点 `assigned` 不动（§9-④/⑤） |
 | 6 | Worker → 业务仓 | **worker → 宿主 → 业务仓**（A+） | worker 只产 `git diff`；宿主 `repo_bridge.py` 做守卫、apply、commit、push、开 PR | `github_pat` **只在宿主**，容器内没有 | 半自动（人触发脚本） | patch 被守卫拒（>3 文件/>400 行/数据目录）；PR 建不出 |
 | 7 | 执行面 → 观测面 | worker → Langfuse | OTLP/HTTP `/api/public/otel`，头带 `x-langfuse-ingestion-version: 4` | Langfuse pk/sk（Basic） | 异步批量 | `events_full` 不增长、`agt tracing` 空 |
 | 8 | 本仓 → GitHub | 宿主 → GitHub | `git_push.py`（git）+ PR REST | `github_pat`（需 Workflows 权限） | 手动 | push 被分支保护拒、PR 建不出 |
@@ -103,13 +103,13 @@
 ```mermaid
 sequenceDiagram
     autonumber
-    actor H as 人（rd-owner）
+    actor H as 人（chipdeep-owner）
     participant GH as GitHub Issues（chip-deep）
     participant I as 宿主 intake.py / backlog
     participant M as Manager 容器
     participant K as controller
-    participant L as dev-lead
-    participant W as worker（如 python-dev）
+    participant L as chipdeep-lead
+    participant W as worker（如 chipdeep-python-dev）
     participant B as 宿主 repo_bridge.py
     participant R as 业务仓 chip-deep
     participant CI as 业务仓 CI
@@ -146,7 +146,7 @@ sequenceDiagram
 第 4 层业务应用可能拆成多个仓（后端 / 前端 / 部署）。平台的处理方式：
 
 ```text
-应用 appId ──┬── 一个 Team（chipdeep-squad / trading-squad）
+应用 appId ──┬── 一个 Team（chipdeep-squad / tradingagents-squad）
              ├── 一个 Gateway Consumer + 一个 MinIO 前缀 + 一个 Matrix Space
              ├── 一组 Worker（共享 skills / prompts / guardrails）
              └── N 个仓（spec.repos[]）
@@ -196,8 +196,8 @@ sequenceDiagram
 |:--|:--|:--|:--|:--|
 | 1 | 人在 Manager 房间说需求 | Matrix `!wzoGY695…` + manager 容器 | `message.received` 事件 | 无任务产生，房间里有话没人接 |
 | 2 | Manager 建主任务 | `mcp__teamharness__task(action=create)` | `task-<hex>`，`title`/`spec` | 任务 `planned` 且 `nodes=[]` |
-| 3 | handoff 投给 Leader | controller 的 `runtime/task` 通知队列 | `notifications.handoff={status:"queued", recipient:"dev-lead"}` | **queued 永远变不成 delivered**（§9-⑤） |
-| 4 | Leader 收到并拆 DAG | `dev-lead` 的 matrix_bridge + DSH run | `exec-<hex>` 节点，`dependsOn` 链 | 主任务停在 `planned` |
+| 3 | handoff 投给 Leader | controller 的 `runtime/task` 通知队列 | `notifications.handoff={status:"queued", recipient:"chipdeep-lead"}` | **queued 永远变不成 delivered**（§9-⑤） |
+| 4 | Leader 收到并拆 DAG | `chipdeep-lead` 的 matrix_bridge + DSH run | `exec-<hex>` 节点，`dependsOn` 链 | 主任务停在 `planned` |
 | 5 | 节点派给某个 Worker | 任务 DAG + Worker 房间 | 节点 `assigned`，Worker 容器被拉起 | 容器不启动 = 派发不唤醒（§9-①） |
 | 6 | Worker 执行 | `agentteams-worker-<name>` + DSH run | 日志 `task.begin`→`inference.begin`→`tool.begin`；OTLP trace | 首轮可能撞技能目录竞态（§9-②） |
 | 7 | Worker 写业务仓 | 业务仓 `ai/<task-id>-<slug>` | commit + 任务目录七件套（`spec/acceptance/plan/progress/test-report/review/result`） | 只写平台仓或写数据目录 = 越界 |
@@ -223,7 +223,7 @@ Trace 看模型/工具（Langfuse），日志看环境错误（`docker logs agen
 | **R2 拆解** | Leader `task plan` 出 DAG | Team Leader | `exec-<hex>` 节点 + `overview` | 每个节点必须有独立验收；单任务 ≤3 模块 | Leader 重拆 |
 | **R3 执行** | 节点派给 Worker | Worker | 分支 `ai/<task-id>-<slug>`、`progress.md`、`test-report.md`、diff | `pytest` 全绿；`git status` 干净；不碰 `data/` | 返工，最多 2 次 |
 | **R4 交付** | `python scripts/repo_bridge.py --apply --pr` | 宿主脚本 + 人 | `evals/results/bridge-*.json`、业务仓 PR | ≤3 文件 / ≤400 行 / 禁 `data/`、`.env`、`*.db`、密钥 | 收窄改动重出 patch |
-| **R5 复核** | 业务仓 CI + `code-reviewer` + `verifier` | CI / 评审者 | `review.md`、CI checks 全绿、独立复跑记录 | CI 红 = 不合并；评审只读不得改代码 | 回 R3 |
+| **R5 复核** | 业务仓 CI + `chipdeep-code-reviewer` + `verifier` | CI / 评审者 | `review.md`、CI checks 全绿、独立复跑记录 | CI 红 = 不合并；评审只读不得改代码 | 回 R3 |
 | **R6 合并** | 人类批准（**G6**） | 人 | merge commit | 分支保护：`main` 只接 PR | 关 PR 或返工 |
 | **R7 发布** | 人类执行（**G7**） | 人 | release 记录 | Agent 无发布权限；保留 N-1 | 回滚到 N-1 |
 | **R8 回溯** | `intake.py --status --comment` | 平台 | issue 评论（带任务号）、backlog 状态、trace | 状态必须与 `agt task get` 一致 | 对账后修正 |

@@ -13,7 +13,7 @@ AgentPlatform（配置面，本仓）
 
 ```powershell
 python scripts/render.py --check      # 只校验：YAML、引用、与 build/ 是否有漂移
-python scripts/render.py --app chip-deep   # 渲染出 build/chip-deep/agentteams.yaml
+python scripts/render.py --app chip-deep   # 渲染出 build/chipdeep/agentteams.yaml
 python scripts/smoke.py               # 静态 + 平台活体冒烟
 python scripts/smoke.py --offline     # 只跑静态部分（无 Docker 时）
 python scripts/build_skills.py --check     # 技能包与 skills.lock.yaml 是否一致
@@ -23,17 +23,17 @@ python scripts/smoke_task.py          # S-001 派发冒烟（默认 dry-run，�
 python scripts/smoke_task.py --apply  # 真派发：自动播种沙箱（仓库+pytest）、发只读任务并等结果
 python scripts/git_push.py origin main --dry-run   # 先看会推什么（token 从 $env:GITHUB_PAT 取）
 python scripts/closure_watch.py         # 只读：列出卡住的任务/节点/未投递 handoff/推理挂起（--suspend-window 默认 10 分钟）
-python scripts/chat_probe.py dev-lead "probe: reply pong only" 120   # 对话轨自检：等到房间里的回复
-python scripts/dispatch_probe.py --worker dev-lead   # 只读：worker 里“已接收但从未派发”的 Matrix 输入
+python scripts/chat_probe.py chipdeep-lead "probe: reply pong only" 120   # 对话轨自检：等到房间里的回复
+python scripts/dispatch_probe.py --worker chipdeep-lead   # 只读：worker 里“已接收但从未派发”的 Matrix 输入
 python scripts/release_stale_pending.py             # 只读：看各 Worker 的陈旧 pending 规模（默认 dry-run）
-python scripts/release_stale_pending.py --worker dev-lead --apply   # 清队列：sleep → 备份 → pending=[] → wake
+python scripts/release_stale_pending.py --worker chipdeep-lead --apply   # 清队列：sleep → 备份 → pending=[] → wake
 python scripts/repo_sync.py --repo D:\MyWorkspace\chip-deep --workers all --pytest   # 把业务仓副本 + pytest 送进 worker
 python scripts/repo_sync.py --workers all --status   # 只查各 worker 的仓库与 pytest 状态
 python scripts/repo_sync.py --exec exec-abc123 --pytest   # 只给这一次执行的工作区播种（节点沙箱）
 python scripts/repo_sync.py --repo D:\MyWorkspace\agent-platform --name agent-platform --exec exec-abc123 --pytest --deps "pytest,pyyaml"   # 把平台仓也种进沙箱
 python scripts/watch_task_sandbox.py --pytest --interval 2   # 轮询新执行目录并自动播种（跑 S-001 时挂着）
-python scripts/repo_bridge.py --worker python-dev --task task-0006            # 抽 worker 侧改动（默认 dry-run）
-python scripts/repo_bridge.py --worker python-dev --task task-0006 --apply --pr   # 应用到宿主仓并开 PR
+python scripts/repo_bridge.py --worker chipdeep-python-dev --task task-0006            # 抽 worker 侧改动（默认 dry-run）
+python scripts/repo_bridge.py --worker chipdeep-python-dev --task task-0006 --apply --pr   # 应用到宿主仓并开 PR
 python scripts/intake.py --list                 # 看 backlog（GitHub Issues → 平台需求的记录）
 python scripts/intake.py --pull                 # 拉取带 agent:ready 标签的 issue（dry-run）
 python scripts/intake.py --pull --apply --limit 3   # 真发：写 spec + 交给 Manager
@@ -45,7 +45,7 @@ python scripts/intake.py --new-issue tasks/requests/TASK-0004-intraday-silent-er
 应用资源清单（先 Worker → Team → Human）：
 
 ```powershell
-docker cp build/chip-deep/agentteams.yaml agentteams-controller:/tmp/agentteams.yaml
+docker cp build/chipdeep/agentteams.yaml agentteams-controller:/tmp/agentteams.yaml
 docker exec agentteams-controller sh -c "agt apply -f /tmp/agentteams.yaml"
 ```
 

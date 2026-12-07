@@ -127,7 +127,7 @@ agent-platform/
 ├─ evals/{smoke,scenarios}/       # S-001 平台闭环、S-002 task-0003 复演
 ├─ evals/results/                 # 实跑证据（S-001-*.json）
 ├─ scripts/{render,build_skills,smoke,smoke_task,closure_watch,selftest,git_push,import_legacy_squad}.py
-├─ runbooks/{install,apply-profile,upgrade,incident,rollback,github-access}.md
+├─ runbooks/{install,apply-profile,rename-squad,upgrade,incident,rollback,github-access}.md
 ├─ observability/README.md
 ├─ patches/README.md              # 上游补丁流程（当前无补丁）
 ├─ docs/adr/{0001-four-plane-architecture,0002-upstream-defect-handling}.md
@@ -755,7 +755,21 @@ python scripts/smoke.py
       `/root/worker-skills/` → 重 apply 清 warning → `agt worker sleep` + `ensure-ready` 重启，
       物化到 `/root/agentteams-fs/agents/<worker>/skills/`。6 个 `ta-*` 已逐个验证。
 
-以上第 7–32 条的处置原则见 `docs/adr/0002-upstream-defect-handling.md`：默认停在 L1（配置绕行），
+33. **命名规范 v1 与两个小队改名（2026-12-07）**
+    - 标准：`docs/naming.md`（决策 `docs/adr/0004-naming-standard.md`）。squad id 无连字符，
+      worker = `<squad>-<role>`、Team = `<squad>-squad`、Human = `<squad>-owner`、
+      Skill = `<squad>-<capability>`，租户三件套等于 Team 名。`render.py` 强制校验
+      （squad regex、role 白名单、跨 profile 唯一、Team/Human/minioPrefix 形状），
+      `selftest.py` 新增 2 个反证用例，现 **13 项 PASS**。
+    - 迁移：`profiles/chip-deep` → `profiles/chipdeep`，5 个 Worker 改为 `chipdeep-*`；
+      TA 的 6 个 Worker 改为 `tradingagents-*`，Team `trading-squad` → `tradingagents-squad`，
+      Human → `tradingagents-owner`。Worker 不能原地改名，按 runbook 删除重建。
+    - 旧对象处置：11 个旧 Worker 的 `runtime/` 状态先归档到 `.tmp/pre-rename/state/`
+      （11 个 tar，1.6MB，不入库）；旧 Team 与旧 Human（`rd-owner`、`ta-owner`）已删除。
+    - 结果：chipdeep 5/5 + tradingagents 6/6 Running，两个 Team Active，LeaderReady=true，
+      `skillWarnings` 全空，identity 含「平台运行约束」。房间/任务历史按旧名留在旧会话里。
+
+以上第 7–33 条的处置原则见 `docs/adr/0002-upstream-defect-handling.md`：默认停在 L1（配置绕行），
 L2（补丁）只给 `prepare-skills` 竞态与「跳过分支加一行 trace」留了口子。上游 issue 草稿现有 5 份
 （新增 `agentteams-03-ingested-inputs-never-dispatched.md`），均**尚未提交**，在 `docs/upstream-issues/`
 （清单见该目录 README）；提交后要把 issue 链接补回本表第 7–10 条。
@@ -784,7 +798,7 @@ L2（补丁）只给 `prepare-skills` 竞态与「跳过分支加一行 trace」
 |:--|:--|:--|
 | 1 | `git init` + 远端 | ✅ 远端 `origin https://github.com/zhangguanglai/agent-platform`；`main` 受保护 → 一律 `ai/**` + PR；**PR #1、#2 已合并**，`main` CI 全绿 |
 | 2 | 建目录 | ✅ profiles/skills/prompts/policies/versions/scripts/evals/runbooks/observability/tasks/patches/docs |
-| 3 | 迁 `chip-deep/docs/agent-squad/` 配置 | ✅ `profiles/chip-deep/{profile,team,human}.yaml` + `workers/*.yaml`（来源 commit `2892081`） |
+| 3 | 迁 `chip-deep/docs/agent-squad/` 配置 | ✅ `profiles/chipdeep/{profile,team,human}.yaml` + `workers/*.yaml`（来源 commit `2892081`；2026-12-07 按命名规范改名，见 §6.1 第 33 条） |
 | 4 | 迁 `.agent/skills/src/` | ✅ 6 个技能 + `skills/dist/*.zip` + `skills/skills.lock.yaml` + `skills/builtin.yaml`（13 个上游内置技能登记） |
 | 5 | `versions/platform.lock.yaml` | ✅ 4 镜像锁 digest（已逐个 `docker image inspect` 核对），`smoke.py` 校验本地 digest 一致 |
 | 6 | `scripts/render.py`、`scripts/smoke.ps1` | ✅ 用 `.py` 实现 `render.py` + `smoke.py` + `build_skills.py` + `selftest.py`（跨平台、与 AGENTS.md 命令一致） |
@@ -1044,16 +1058,21 @@ P2 的当前入口是“S-001 闭环不通过”（见 §7 P2.2 与 §6.1 第 7�
 ```text
 D:\MyWorkspace\agent-platform\
   docs\architecture.md                        # 从上到下的架构总览（仓间交互/R0–R8 交付流程/断点/速查）
-  docs\upstream-issues\                       # 上游缺陷草稿（agentteams-01..03、dsh-01..02）
+  docs\naming.md                              # 命名规范 v1（squad / worker / skill / 租户）
+  docs\upstream-issues\                       # 上游缺陷草稿（agentteams-01..04、dsh-01..02）
   docs\adr\0001-four-plane-architecture.md
   docs\adr\0002-upstream-defect-handling.md
+  docs\adr\0003-multi-repo-app-model.md
+  docs\adr\0004-naming-standard.md
   observability\tracing\                      # 本机 Langfuse v3 栈（compose + README，.env 不入库）
   versions\platform.lock.yaml                 # 4 镜像 digest
-  profiles\chip-deep\profile.yaml
-  profiles\chip-deep\team.yaml
-  profiles\chip-deep\human.yaml
-  profiles\chip-deep\workers\{dev-lead,repo-analyst,python-dev,verifier,code-reviewer}.yaml
-  build\chip-deep\agentteams.yaml             # 渲染产物（gitignored）
+  profiles\chipdeep\profile.yaml
+  profiles\chipdeep\team.yaml
+  profiles\chipdeep\human.yaml
+  profiles\chipdeep\workers\{chipdeep-lead,chipdeep-repo-analyst,chipdeep-python-dev,chipdeep-verifier,chipdeep-code-reviewer}.yaml
+  profiles\tradingagents\workers\{tradingagents-lead,tradingagents-backend-dev,tradingagents-research-dev,tradingagents-frontend-dev,tradingagents-verifier,tradingagents-code-reviewer}.yaml
+  build\chipdeep\agentteams.yaml              # 渲染产物（gitignored）
+  build\tradingagents\agentteams.yaml
   scripts\{render,build_skills,smoke,import_legacy_squad}.py
   skills\builtin.yaml                         # 上游内置技能登记
   skills\skills.lock.yaml

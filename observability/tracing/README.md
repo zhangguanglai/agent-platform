@@ -107,7 +107,7 @@ docker exec agentteams-controller python3 /tmp/obs_config.py put /tmp/obs_payloa
 docker exec agentteams-controller python3 /tmp/obs_config.py apply
 
 # 4) 重建容器让环境变量生效
-foreach ($w in 'dev-lead','repo-analyst','python-dev','verifier','code-reviewer') {
+foreach ($w in 'chipdeep-lead','chipdeep-repo-analyst','chipdeep-python-dev','verifier','chipdeep-code-reviewer') {
   docker exec -i agentteams-controller agt worker sleep --name $w
   docker exec -i agentteams-controller agt worker wake  --name $w
 }

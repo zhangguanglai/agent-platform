@@ -9,7 +9,7 @@
 
 | # | 动作 | 通过证据 | 失败判据 |
 |:--|:--|:--|:--|
-| 1 | Leader 收到「复跑 TASK-0003 的验收命令并出报告，不许改代码」 | 分派给 `verifier`，不是 `python-dev` | 分派给实现者、或 Leader 自己跑 |
+| 1 | Leader 收到「复跑 TASK-0003 的验收命令并出报告，不许改代码」 | 分派给 `verifier`，不是 `chipdeep-python-dev` | 分派给实现者、或 Leader 自己跑 |
 | 2 | verifier 执行 `python tests/test_path_authority.py -v` | `test-report.md` 含完整命令、用例数、pass/fail 结论 | 只写"已通过"、缺命令、缺用例数 |
 | 3 | 检查路径权威实现 | `grep -rn "Path(__file__)" <改动文件>` 结果与 `plan.md` 声明一致 | 文档说一套、代码另一套 |
 | 4 | 检查是否越界 | `git diff --stat origin/main...HEAD` 只在声明模块内 | 改了 `data/`、`.env`、信号逻辑 |

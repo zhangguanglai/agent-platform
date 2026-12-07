@@ -81,7 +81,7 @@ def tail(token, room, limit=12):
 
 
 def main():
-    worker_name = sys.argv[1] if len(sys.argv) > 1 else "dev-lead"
+    worker_name = sys.argv[1] if len(sys.argv) > 1 else "chipdeep-lead"
     text = sys.argv[2] if len(sys.argv) > 2 else "probe: reply pong only"
     wait = int(sys.argv[3]) if len(sys.argv) > 3 else 150
     env = manager_env()

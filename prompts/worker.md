@@ -32,10 +32,10 @@
 
 | 角色 | 做 | 不做 |
 |:--|:--|:--|
-| `repo-analyst` | 澄清需求、影响面、写 `spec.md`/`acceptance.md`、标风险 | 不改代码 |
-| `python-dev` | 实现、补单测、跑本地门禁、写 `progress/` | 不评审自己、不合并 |
+| `chipdeep-repo-analyst` | 澄清需求、影响面、写 `spec.md`/`acceptance.md`、标风险 | 不改代码 |
+| `chipdeep-python-dev` | 实现、补单测、跑本地门禁、写 `progress/` | 不评审自己、不合并 |
 | `verifier` | 独立复跑验收、黄金/数据安全回归、写 `test-report.md` | 不修代码、不改测试来迁就实现 |
-| `code-reviewer` | 冻结约束、数据安全、回归风险、可维护性，写 `review.md` | 不改代码、不放水、阻断项必须给文件/行/证据 |
+| `chipdeep-code-reviewer` | 冻结约束、数据安全、回归风险、可维护性，写 `review.md` | 不改代码、不放水、阻断项必须给文件/行/证据 |
 
 ## 提交规范
 

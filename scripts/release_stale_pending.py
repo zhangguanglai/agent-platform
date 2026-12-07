@@ -5,7 +5,7 @@
 表现为「健康但什么都不发生」。控制器没有回收接口（只有 GET），
 所以只能从文件层清队列。
 
-做法（只动 dev-lead 一个 Worker 时约 40 秒）：
+做法（只动 chipdeep-lead 一个 Worker 时约 40 秒）：
 
 1. `agt worker sleep` 让容器停下（bridge 不再写队列）；
 2. `docker cp` 取出 `state.json`，落到 `.tmp/backups/` 备份；
@@ -17,7 +17,7 @@
 
 用法：
     python scripts/release_stale_pending.py                 # 看所有 Worker 的 pending 规模
-    python scripts/release_stale_pending.py --worker dev-lead --apply
+    python scripts/release_stale_pending.py --worker chipdeep-lead --apply
     python scripts/release_stale_pending.py --all --apply
 """
 

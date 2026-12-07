@@ -10,7 +10,7 @@ spec:
   appId: tradingagents
 
   # 与 versions/platform.lock.yaml 的 worker / llm 两段必须一致，render 会校验
-  team: trading-squad
+  team: tradingagents-squad
   runtime: deepseek-harness
   model: deepseek-flash
 
@@ -43,19 +43,19 @@ spec:
 
   # 租户隔离：一个应用一份，禁止复用
   tenancy:
-    matrixSpace: trading-squad
-    gatewayConsumer: trading-squad
-    minioPrefix: trading-squad/
+    matrixSpace: tradingagents-squad
+    gatewayConsumer: tradingagents-squad
+    minioPrefix: tradingagents-squad/
 
-  leader: ta-lead
-  human: ta-owner
+  leader: tradingagents-lead
+  human: tradingagents-owner
   workers:
-    - ta-lead
-    - ta-backend-dev
-    - ta-research-dev
-    - ta-frontend-dev
-    - ta-verifier
-    - ta-code-reviewer
+    - tradingagents-lead
+    - tradingagents-backend-dev
+    - tradingagents-research-dev
+    - tradingagents-frontend-dev
+    - tradingagents-verifier
+    - tradingagents-code-reviewer
 
   # 应用级守卫：同时被 skills/src/tradingagents-guardrails 与 policies/ 引用
   guardrails:

@@ -55,24 +55,24 @@ def dump(path: Path, doc: dict) -> None:
 
 
 def mutate_duplicate_worker(root: Path) -> None:
-    src = root / "profiles" / "chip-deep" / "workers" / "verifier.yaml"
-    dst = root / "profiles" / "chip-deep" / "workers" / "verifier-copy.yaml"
+    src = root / "profiles" / "chipdeep" / "workers" / "chipdeep-verifier.yaml"
+    dst = root / "profiles" / "chipdeep" / "workers" / "chipdeep-verifier-copy.yaml"
     doc = load(src)
-    doc["metadata"]["name"] = "verifier"  # same name as the original
+    doc["metadata"]["name"] = "chipdeep-verifier"  # same name as the original
     dump(dst, doc)
 
 
 def mutate_cross_profile_worker_name(root: Path) -> None:
     """Reuse another app's Worker name. Names are global on the platform."""
-    src = root / "profiles" / "tradingagents" / "workers" / "ta-verifier.yaml"
+    src = root / "profiles" / "tradingagents" / "workers" / "tradingagents-verifier.yaml"
     doc = load(src)
-    doc["metadata"]["name"] = "dev-lead"  # chip-deep already owns dev-lead
-    dump(root / "profiles" / "tradingagents" / "workers" / "dev-lead.yaml", doc)
+    doc["metadata"]["name"] = "chipdeep-verifier"  # chipdeep already owns this name
+    dump(root / "profiles" / "tradingagents" / "workers" / "chipdeep-verifier.yaml", doc)
 
 
 def mutate_leader_missing(root: Path) -> None:
     """Point the team at a leader that does not exist as a Worker."""
-    path = root / "profiles" / "chip-deep" / "team.yaml"
+    path = root / "profiles" / "chipdeep" / "team.yaml"
     doc = load(path)
     for member in doc["spec"]["workerMembers"]:
         if member.get("role") == "team_leader":
@@ -81,7 +81,7 @@ def mutate_leader_missing(root: Path) -> None:
 
 
 def mutate_unknown_skill(root: Path) -> None:
-    path = root / "profiles" / "chip-deep" / "workers" / "python-dev.yaml"
+    path = root / "profiles" / "chipdeep" / "workers" / "chipdeep-python-dev.yaml"
     doc = load(path)
     doc["spec"]["skills"] = list(doc["spec"].get("skills") or []) + ["no-such-skill"]
     dump(path, doc)
@@ -103,7 +103,7 @@ def mutate_skill_frontmatter(root: Path) -> None:
 
 
 def mutate_empty_identity(root: Path) -> None:
-    path = root / "profiles" / "chip-deep" / "workers" / "repo-analyst.yaml"
+    path = root / "profiles" / "chipdeep" / "workers" / "chipdeep-repo-analyst.yaml"
     doc = load(path)
     doc["spec"]["identity"] = "   "
     dump(path, doc)
@@ -111,7 +111,7 @@ def mutate_empty_identity(root: Path) -> None:
 
 def _two_repos(root: Path) -> dict:
     """Turn chip-deep into a two-repo profile (ADR-0003 shape)."""
-    path = root / "profiles" / "chip-deep" / "profile.yaml"
+    path = root / "profiles" / "chipdeep" / "profile.yaml"
     doc = load(path)
     spec = doc["spec"]
     spec["repos"] = [
@@ -127,18 +127,49 @@ def _two_repos(root: Path) -> dict:
 def mutate_duplicate_repo_id(root: Path) -> None:
     doc = _two_repos(root)
     doc["spec"]["repos"][1]["id"] = "backend"
-    dump(root / "profiles" / "chip-deep" / "profile.yaml", doc)
+    dump(root / "profiles" / "chipdeep" / "profile.yaml", doc)
 
 
 def mutate_repo_branch_pattern(root: Path) -> None:
     doc = _two_repos(root)
     doc["spec"]["repos"][0]["branchPattern"] = "feature/<slug>"
-    dump(root / "profiles" / "chip-deep" / "profile.yaml", doc)
+    dump(root / "profiles" / "chipdeep" / "profile.yaml", doc)
+
+
+def mutate_team_name(root: Path) -> None:
+    """Team name must be <squad>-squad."""
+    path = root / "profiles" / "chipdeep" / "profile.yaml"
+    doc = load(path)
+    doc["spec"]["team"] = "chipdeep"
+    dump(path, doc)
+
+
+def mutate_worker_role(root: Path) -> None:
+    """Role must come from the allowlist in docs/naming.md."""
+    base = root / "profiles" / "chipdeep"
+    src = base / "workers" / "chipdeep-verifier.yaml"
+    dst = base / "workers" / "chipdeep-qa.yaml"
+    doc = load(src)
+    doc["metadata"]["name"] = "chipdeep-qa"
+    dump(dst, doc)
+    src.unlink()
+    prof_path = base / "profile.yaml"
+    prof = load(prof_path)
+    prof["spec"]["workers"] = ["chipdeep-qa" if w == "chipdeep-verifier" else w for w in prof["spec"]["workers"]]
+    dump(prof_path, prof)
+    team_path = base / "team.yaml"
+    team = load(team_path)
+    for member in team["spec"]["workerMembers"]:
+        if member.get("name") == "chipdeep-verifier":
+            member["name"] = "chipdeep-qa"
+    dump(team_path, team)
 
 
 CASES = [
     ("render.py", "duplicate worker name", mutate_duplicate_worker, "duplicate"),
     ("render.py", "worker name reused across profiles", mutate_cross_profile_worker_name, "already used by profile"),
+    ("render.py", "team name outside the standard", mutate_team_name, "naming: spec.team"),
+    ("render.py", "worker role outside the allowlist", mutate_worker_role, "not in the allowlist"),
     ("render.py", "team leader not in workers", mutate_leader_missing, "team_leader"),
     ("render.py", "unknown skill reference", mutate_unknown_skill, "unknown skill"),
     ("render.py", "image not pinned by digest", mutate_unpinned_image, "digest-pinned"),
@@ -175,7 +206,7 @@ def check_secret_pattern() -> list[str]:
     must_not_match = [
         "task-64ec0d8857e2943f3aba30e02af624b1",
         "task-5da75cb0e8856c8565a635d5891bcee3",
-        "assigned-to repo-analyst",
+        "assigned-to chipdeep-repo-analyst",
     ]
     for sample in must_match:
         if not pattern.search(sample):

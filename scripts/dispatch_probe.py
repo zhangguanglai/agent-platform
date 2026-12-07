@@ -19,8 +19,8 @@ running turn.
 
 Usage (from the repository root):
 
-    python scripts/dispatch_probe.py --worker dev-lead
-    python scripts/dispatch_probe.py --worker dev-lead --json
+    python scripts/dispatch_probe.py --worker chipdeep-lead
+    python scripts/dispatch_probe.py --worker chipdeep-lead --json
 """
 
 from __future__ import annotations
@@ -180,7 +180,7 @@ def probe(worker: str) -> dict:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--worker", default="dev-lead", help="worker name (default: dev-lead)")
+    parser.add_argument("--worker", default="chipdeep-lead", help="worker name (default: chipdeep-lead)")
     parser.add_argument("--json", action="store_true", help="print the raw probe payload")
     args = parser.parse_args(argv)
 
