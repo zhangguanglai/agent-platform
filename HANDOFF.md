@@ -797,8 +797,10 @@ python scripts/smoke.py
       `agentteams-harness-deepseek:v1.2.9-p20`（顺带补齐 ⑤/⑯ 的运行时补丁）并刷新 token；
       卡死任务 `task-c3799e8fd762ee20bf78402805ce206d` 以「token 过期 + 陈旧恢复阻塞」取消
       （cancellation `902aad5c…`），并按原需求重新向 leader 发起。
-    - 未解决：leader 收到新请求后 `inference.begin` 长跑（CPU 100%+、无 tool 事件、无 end），
-      网关实测正常，已 `agt worker sleep` 止损；下一步按「harness 会话恢复 + 模型调用」方向查。
+    - 已解决（2026-12-07）：leader 的「长跑」不是死锁，而是被截断回合的恢复重放——49 步 checkpoint
+      单次重放耗时 6 分 29 秒（14:45:23 → 14:52:02），跑完后 `inference.end exit_code=0`、pending 清零；
+      随后 DM 探测 6 秒回 `pong`，`sleep`+`wake` 后 `runtime.ready` 4.5 秒、日志无 `recovery:` 重放。
+      规则与处置写进第 36 条与 `runbooks/incident.md` §12。
     - 已实现兜底（2026-12-07）：`scripts/rotate_worker_tokens.py` 读每个 worker 的 JWT `exp`，
       余量低于阈值时用 `agt update worker --name <w> --image <当前镜像>` 重建容器换新 token；
       默认 dry-run、跳过有 `in_progress` 任务的团队、单次最多重建 2 个、只打印 `exp` 不打印 token。
@@ -806,6 +808,16 @@ python scripts/smoke.py
       （每 15 分钟一次），日志 `.tmp/token-rotation-last.json`；runbook 见 `runbooks/rotate-worker-tokens.md`。
     - 尚未做根因修复：controller 的 `AGENTTEAMS_AUTH_TOKEN_EXPIRATION_SECONDS`（默认 3600）才是源头，
       调大或让 controller 滚动刷新需要重建 controller 容器/等上游，超出本仓「不改上游」边界。
+
+36. **推理中途被 sleep/update 截断会在下次唤醒时重放整个回合（2026-12-07 实测）**
+    - `tradingagents-lead` 在执行中被 `agt worker sleep` 打断，日志 `inference.failed` +
+      `InterruptedError: Worker is shutting down`；消息留在 pending，每次 boot 用同一 checkpoint 重跑，
+      本次 49 步、耗时 6 分 29 秒。期间新消息只能排队，表现为「休眠 / 假死」。
+    - 处置：wake 后**不要打断**，等 `inference.end exit_code=0`（pending 会清零），再验证
+      「DM 探测 ≤10 秒回 pong」+「sleep/wake 后 `runtime.ready` ≤5 秒」+「无 `recovery:` 开头的 inference」。
+    - 规则：回合进行中禁止 `sleep` / `update worker` / `docker restart`；必须停时先 `agt task cancel`
+      让 execution 进终态；`scripts/rotate_worker_tokens.py` 已跳过有 `in_progress` 任务的团队。
+    - 详见 `runbooks/incident.md` §12。
 
 以上第 7–33 条的处置原则见 `docs/adr/0002-upstream-defect-handling.md`：默认停在 L1（配置绕行），
 L2（补丁）只给 `prepare-skills` 竞态与「跳过分支加一行 trace」留了口子。上游 issue 草稿现有 5 份

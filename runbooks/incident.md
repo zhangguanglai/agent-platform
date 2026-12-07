@@ -304,3 +304,30 @@ python scripts/chat_probe.py <name> "probe: reply pong only" 120  # 10 秒内应
 ```
 
 实测代价约 5 分钟；任务数据在 controller 侧，不受影响。
+
+## 12. 休眠/唤醒截断推理 → 恢复重放（2026-12-07 实测）
+
+**症状**：Worker 显示「休眠中」，或唤醒后长时间停在 `inference.begin` 不结束（CPU 100%、无工具事件），
+期间新消息没有回应，看起来像死掉。日志里 `event_id` 以 `recovery:` 开头，`attempt` 递增（1→2→3…），
+被打断时以 `inference.failed` + `InterruptedError: Worker is shutting down` 收尾。
+
+**根因**：`agt worker sleep` / `agt update worker`（重建容器）/ `docker restart` 在 DSH 回合执行中把容器停掉，
+`run_dsh` 抛 `InterruptedError`，该条消息留在 `pending`；下次 boot 会用同一 checkpoint **重跑整个回合**。
+本次 `tradingagents-lead` 的 checkpoint 含 49 步工具调用，单次重放耗时 6 分 29 秒（14:45:23 → 14:52:02）。
+重放期间不是死锁，但在它跑完之前新消息只能排队。
+
+**处置（本次验证有效）**：
+
+1. `agt worker wake --name <worker>` 之后**不要再打断**，让它把重放跑完；
+2. 等到 `inference.end exit_code=0`，`runtime/matrix/state.json` 的 `pending` 会自动清空；
+3. 验证三件事：
+   - 个人房间发 `probe: reply pong only`，应在 10 秒内回复（本次 6 秒）；
+   - 再 `sleep` + `wake` 一次，`runtime.ready` 应在 5 秒内出现（本次 4.5 秒）；
+   - 新 boot 的日志里不应再出现 `recovery:` 开头的 `inference.begin`。
+
+**规则**：
+
+- 回合进行中不要 `sleep` / `update worker` / `restart`；先看日志最后一条是否是 `inference.begin` 没有对应的 `end`；
+- 必须停时，优先 `agt task cancel` 让 execution 进终态，而不是直接停容器；
+- `scripts/rotate_worker_tokens.py` 已经按这个原则跳过有 `in_progress` 任务的团队（`--force` 才覆盖）；
+- 重放期间发消息只是排队，不要当成 Worker 坏了去反复 sleep/wake——每打断一次，就多一次重放。
