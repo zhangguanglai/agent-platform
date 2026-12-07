@@ -824,13 +824,13 @@ L2（补丁）只给 `prepare-skills` 竞态与「跳过分支加一行 trace」
      重启后 3 分钟日志无 `inference.failed` / `refusing to replace`；`smoke.py` 0 error / 0 warning。
    - 回滚：`git revert` 该提交 → `render.py` → `agt apply` → `sleep`/`wake`（身份是纯文本，无状态迁移）。
 
-### P3：接入 tradingagents —— 📝 已规划（2026-12-07）
+### P3：接入 tradingagents —— 🟡 配置面已落（2026-12-07），待上线
 
 设计已落盘，实施拆成 7 个 issue，按依赖顺序推进：
 
 - 设计：[ADR-0003 一个应用、多个代码仓](docs/adr/0003-multi-repo-app-model.md)、
   [TradingAgents 接入规划](docs/planning/tradingagents-onboarding.md)
-- issue：[#30](https://github.com/zhangguanglai/agent-platform/issues/30)（设计，本 PR）→
+- issue：[#30](https://github.com/zhangguanglai/agent-platform/issues/30)（设计）→
   [#31 render](https://github.com/zhangguanglai/agent-platform/issues/31) →
   [#32 repo_sync](https://github.com/zhangguanglai/agent-platform/issues/32) →
   [#34 intake](https://github.com/zhangguanglai/agent-platform/issues/34) →
@@ -838,12 +838,24 @@ L2（补丁）只给 `prepare-skills` 竞态与「跳过分支加一行 trace」
   [#35 profile](https://github.com/zhangguanglai/agent-platform/issues/35) →
   [#36 S-002](https://github.com/zhangguanglai/agent-platform/issues/36)
 
+**#35 已落（配置面，未 apply）**：`profiles/tradingagents/`（`profile.yaml` +
+6 个 `workers/*.yaml` + `team.yaml` + `human.yaml`）+ 6 个技能
+`skills/src/tradingagents-*`；`render --check` 渲染出
+`build/tradingagents/agentteams.yaml`（6 Worker → Team → Human）。
+小队是 **6 人**：`trading-lead`、`backend-dev`、`research-dev`、`frontend-dev`、
+`verifier`、`code-reviewer`；租户 `trading-squad` / `trading-squad` / `trading-squad/`。
+
+上线前必须解决 **依赖现状「先 B 后 A」**：Worker 容器里没有 TA 的 Python 依赖
+（langchain/langgraph/pandas 等 26 个）与前端 `node_modules`，容器内跑不了
+`pytest` / `npm run lint` / `npx tsc --noEmit`。当前验收走宿主 bridge
+（`repo_bridge.py` + 宿主 venv）；依赖镜像（A）作为后续任务。
+
 要点（详见上述文档）：
 
 1. 一个应用仍是一个 Team / Consumer / Space / 一组 Worker；仓用 `spec.repos[]` 描述，`spec.repo` 保留为单仓别名。
 2. 一个任务只改一个仓；跨仓改动拆任务用 `dependsOn`，不做跨仓原子提交。
 3. TA 的 guardrails 与 chip-deep **语义相反**（TA 的产出就是研究结论），必须单独一个技能。
-4. 接入前置：TA 工作树收拾干净；`.venv`（269 MB）与 `data/` 必须排除同步。
+4. 接入前置：TA 工作树收拾干净；`.venv` 与 `data/` 必须排除同步。
 
 ### P4：task-0003 收口 —— 🟡 rebase + push 已完成，仅剩 PR
 

@@ -1,0 +1,17 @@
+# 人类审批人：合并、发布、数据与密钥变更的唯一入口。
+# 一个应用一个 Human；不要与 chip-deep 的 rd-owner 复用（租户隔离）。
+
+apiVersion: agentteams.io/v1beta1
+kind: Human
+metadata:
+  name: ta-owner
+spec:
+  displayName: TradingAgents 负责人
+  email: ta-owner@example.com
+  permissionLevel: 2
+  accessibleTeams:
+  - trading-squad
+  capabilities:
+  - approval_policy
+  - file_sync
+  note: 保留合并、发布、数据变更、研究结论与凭证管理权限。
