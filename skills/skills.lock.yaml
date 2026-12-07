@@ -29,3 +29,27 @@ spec:
       sha256: a7205e540763ad169d53ea6e67aab1487914324f7f26dc703a221ad04989473b
       files:
       - SKILL.md
+    tradingagents-backend:
+      sha256: df77ced9daa39ead3c17640edfa9dfd2d4fcad73d14c8dbc2465aa6595912f13
+      files:
+      - SKILL.md
+    tradingagents-frontend:
+      sha256: c3990619a07e853542c6b545fb52fde9d30d8167c3135e3810e73baecf561dc9
+      files:
+      - SKILL.md
+    tradingagents-guardrails:
+      sha256: af7836d4efa54b32c6f28c85d2054931eb55c01aa986f369482087dab85b80f0
+      files:
+      - SKILL.md
+    tradingagents-research:
+      sha256: 059a106ea6ad60ecf4f42e1326e3eb1ad0a9e177be807c015dbc1039795c687e
+      files:
+      - SKILL.md
+    tradingagents-review:
+      sha256: ef6f5e80b9c7593a7500727c8dbba0bf6fc28d3739ef7f063656cde7037f4f1b
+      files:
+      - SKILL.md
+    tradingagents-verification:
+      sha256: f39096a3469f76ddf5ce3b423dbcfb87f6aaf874135cc1c13d7dbe2fe72876c2
+      files:
+      - SKILL.md

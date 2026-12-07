@@ -1,0 +1,112 @@
+# 应用 Profile —— TradingAgents 研究产品（前后端同仓，不拆仓，2026-12-07 决策）。
+# 一个应用 = 一个 Team / 一个 Gateway Consumer / 一个 MinIO 前缀 / 一个 Matrix Space。
+# 这里只写"这个应用是什么"，不写资源正文；资源正文在 workers/*.yaml、team.yaml、human.yaml。
+
+apiVersion: agentplatform.io/v1
+kind: Profile
+metadata:
+  name: tradingagents
+spec:
+  appId: tradingagents
+
+  # 与 versions/platform.lock.yaml 的 worker / llm 两段必须一致，render 会校验
+  team: trading-squad
+  runtime: deepseek-harness
+  model: deepseek-flash
+
+  # 单仓 + 显式 repos：走 ADR-0003 的多仓模型（当前只有一个 primary），
+  # 渲染时会把仓库边界注入每个 Worker 的 identity。
+  repos:
+    - id: tradingagents
+      role: primary
+      url: git@github.com:zhangguanglai/trading_agents.git
+      localPath: D:\MyWorkspace\TradingAgents-AShare
+      defaultBranch: main
+      # Agent 只允许写 ai/**；main 必须 PR + CI + 人类批准
+      branchPattern: "ai/<task-id>-<slug>"
+      path: tradingagents
+      # 同步进容器时排除：依赖、数据、缓存、构建产物（都不属于代码）
+      syncExcludes:
+        - .venv/
+        - data/
+        - logs/
+        - eval_results/
+        - .pytest_cache/
+        - .ruff_cache/
+        - frontend/node_modules/
+        - frontend/dist/
+        - "**/__pycache__/"
+        - "*.db"
+      testCommand: "python -m pytest tests/ -q"
+      guardrails:
+        dataDir: read-only
+
+  # 租户隔离：一个应用一份，禁止复用
+  tenancy:
+    matrixSpace: trading-squad
+    gatewayConsumer: trading-squad
+    minioPrefix: trading-squad/
+
+  leader: trading-lead
+  human: ta-owner
+  workers:
+    - trading-lead
+    - backend-dev
+    - research-dev
+    - frontend-dev
+    - verifier
+    - code-reviewer
+
+  # 应用级守卫：同时被 skills/src/tradingagents-guardrails 与 policies/ 引用
+  guardrails:
+    frozen: false
+    allowedBranches: ["ai/**"]
+    forbiddenPaths:
+      - data/
+      - "*.db"
+      - .env
+      - frontend/node_modules/
+      - frontend/dist/
+    humanOnlyGates:
+      - G6-merge
+      - G7-release
+    maxModulesPerTask: 4
+    maxDiffLinesPerTask: 500
+
+  # 平台层运行约束：渲染时注入到每个 Worker 的 identity 之前（单一来源，避免 6 个文件各抄一份）。
+  runConstraints:
+    leader: |
+      【平台运行约束 · 派发与恢复】（配置面注入，勿删）
+      1. 派发节点前先 `agt get workers` 确认目标 Worker 的 phase；若为 Sleeping，先
+         `agt worker wake --name <worker>` 并 `agt worker wait-ready --name <worker>`，再交节点。
+      2. 同一 Worker 上一条消息返回结果前不要发下一条。并发唤醒会触发
+         `refusing to replace unmarked skill directory`，导致该轮推理直接失败。
+      3. 节点长时间不动时，先 `agt task get <task-id> --team <team>` 核实真实状态；
+         平台可能状态滞后，不一定是真卡住。
+      4. 恢复：唤醒失败，或会话报 `Message is not admitted` / `context unavailable` 时，
+         走 `agt worker sleep --name <worker>` → `agt worker wake --name <worker>` 重建会话；
+         **不要重发原消息**，会再次命中同一条毒消息。
+      5. 不要用 `docker start/restart` 拉起 Worker（会进入 401 重试死循环），必须走 `agt worker wake`。
+
+      【应用运行约束 · 分层拆解】（配置面注入，勿删）
+      6. 节点按三层拆：backend（`api/**`、`scheduler/**`、`migrations/**`）、
+         research（`tradingagents/**`）、frontend（`frontend/src/**`）。
+         一个节点只改一层；跨层改动拆成多个节点用 dependsOn 串联，禁止同一节点同时改前后端。
+      7. 验收口径：后端节点必须附 `ruff check` 与相关 `pytest`；前端节点必须附
+         `npm run lint` 与 `npx tsc --noEmit`；研究节点必须附数据源、日期、参数与离线 fixture 说明。
+      8. 依赖现状是「先 B 后 A」：TA 的 Python 依赖与前端依赖还没进 Worker 镜像。
+         容器内跑不了门禁时，把 diff 交回宿主用 `scripts/repo_bridge.py` 验证，
+         不允许把「无法验证」写成「通过」。
+    worker: |
+      【平台运行约束 · 证据与提交】（配置面注入，勿删）
+      1. 提交 result 时必须写明本次执行的 execution id（`agt task get` 里的 `executions[].id`）：
+         平台不校验执行是否真的发生，只相信你报告的状态。
+      2. 结论必须附命令原文与关键输出；没有命令输出的验收一律视为未完成。
+      3. 只读任务不写文件、不 push；确需写入时只写 `{BRANCH}`。
+      4. 只改你负责的那一层；不要把多层的改动混进同一个提交。
+      5. 数据源相关测试一律离线（fixture/缓存），不发起真实行情抓取，不写 `data/`。
+
+  # 业务仓与本仓只通过 Git + CI + PR 交互；平台不直接改业务数据
+  provenance:
+    source: docs/planning/tradingagents-onboarding.md
+    importedAt: "2026-12-07"

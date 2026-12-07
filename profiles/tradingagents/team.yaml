@@ -1,0 +1,29 @@
+# 由 profiles/tradingagents/profile.yaml 推导；资源正文在这里，profile 只写"是什么"。
+# 平台侧修改只允许发生在 spec 层；identity/soul/agents 属应用语义，改动需走 PR 评审。
+
+apiVersion: agentteams.io/v1beta1
+kind: Team
+metadata:
+  name: trading-squad
+spec:
+  description: |
+    TradingAgents 研究产品小队：负责后端接口、研究流水线、前端页面与验证；
+    不做实盘交易、资金操作，不碰生产数据与密钥，不改研究结论口径除非任务明确授权。
+  heartbeatEvery: 30m
+  peerMentions: true
+  admin:
+    name: admin
+    matrixUserId: '@admin:matrix-local.agentteams.io:18080'
+  workerMembers:
+  - name: trading-lead
+    role: team_leader
+  - name: backend-dev
+    role: worker
+  - name: research-dev
+    role: worker
+  - name: frontend-dev
+    role: worker
+  - name: verifier
+    role: worker
+  - name: code-reviewer
+    role: worker
