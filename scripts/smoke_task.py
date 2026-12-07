@@ -297,7 +297,7 @@ def summarise(snapshot: dict) -> str:
 
 
 def worker_phases() -> dict[str, str]:
-    """name -> phase, e.g. {'repo-analyst': 'Sleeping'}."""
+    """name -> phase, e.g. {'chipdeep-repo-analyst': 'Sleeping'}."""
     doc = agt_json("get", "workers", "-o", "json")
     return {w.get("name"): w.get("phase") for w in doc.get("workers") or []}
 

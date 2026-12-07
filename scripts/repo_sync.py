@@ -20,7 +20,7 @@ The copy is per-container: it survives `sleep`/`wake`, but NOT a rebuild
 
 Usage:
     python scripts/repo_sync.py --repo D:\\MyWorkspace\\chip-deep --workers all --pytest
-    python scripts/repo_sync.py --workers repo-analyst --status
+    python scripts/repo_sync.py --workers chipdeep-repo-analyst --status
     python scripts/repo_sync.py --exec exec-e77072bd3b3922aa35598ab095a36360 --pytest
 
 Hard constraints: this never writes into the host repository and never touches

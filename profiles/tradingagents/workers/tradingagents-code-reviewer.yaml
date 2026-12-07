@@ -4,7 +4,7 @@
 apiVersion: agentteams.io/v1beta1
 kind: Worker
 metadata:
-  name: ta-code-reviewer
+  name: tradingagents-code-reviewer
 spec:
   model: deepseek-flash
   runtime: deepseek-harness

@@ -7,8 +7,8 @@ rails (paths, size), applies it to a throwaway worktree of the host repository,
 commits it on an `ai/**` branch and optionally pushes + opens a PR.
 
 Usage:
-    python scripts/repo_bridge.py --worker python-dev --task TASK-0006 --slug bridge-demo
-    python scripts/repo_bridge.py --worker python-dev --task TASK-0006 --slug bridge-demo --apply --pr
+    python scripts/repo_bridge.py --worker chipdeep-python-dev --task TASK-0006 --slug bridge-demo
+    python scripts/repo_bridge.py --worker chipdeep-python-dev --task TASK-0006 --slug bridge-demo --apply --pr
 
 Dry-run is the default: it extracts the patch, prints the stat and runs the guards.
 """
@@ -191,7 +191,7 @@ def urllib_request(slug: str, payload: bytes, token: str, retries: int = 3):
 
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description="Hand a worker diff back to the real repository.")
-    ap.add_argument("--worker", required=True, help="worker name, e.g. python-dev")
+    ap.add_argument("--worker", required=True, help="worker name, e.g. chipdeep-python-dev")
     ap.add_argument("--task", required=True, help="task id, e.g. TASK-0006")
     ap.add_argument("--slug", default="", help="branch suffix; default from --task")
     ap.add_argument("--host-repo", default=str(DEFAULT_HOST_REPO))

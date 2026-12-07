@@ -27,7 +27,7 @@ python scripts/smoke.py
 
 ```powershell
 docker exec agentteams-controller sh -c "agt delete team chipdeep-squad"
-docker exec agentteams-controller sh -c "agt delete worker python-dev"
+docker exec agentteams-controller sh -c "agt delete worker chipdeep-python-dev"
 ```
 
 - 删 Team 不会自动删 Worker，必须单独删。

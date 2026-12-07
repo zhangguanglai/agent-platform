@@ -6,10 +6,10 @@
 apiVersion: agentteams.io/v1beta1
 kind: Human
 metadata:
-  name: rd-owner
+  name: chipdeep-owner
 spec:
   displayName: 研发负责人
-  email: rd-owner@example.com
+  email: chipdeep-owner@example.com
   permissionLevel: 2
   accessibleTeams:
   - chipdeep-squad

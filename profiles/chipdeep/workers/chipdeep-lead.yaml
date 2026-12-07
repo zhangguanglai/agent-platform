@@ -6,7 +6,7 @@
 apiVersion: agentteams.io/v1beta1
 kind: Worker
 metadata:
-  name: dev-lead
+  name: chipdeep-lead
 spec:
   model: deepseek-flash
   runtime: deepseek-harness
@@ -22,13 +22,13 @@ spec:
     - 仓库：chip-deep（A 股筹码动能观察工具，2026-10-05 冻结）
     - 权威入口：README.md 顶部声明、AGENTS.md、docs/agent-squad/
     - 团队：chipdeep-squad；你只通过 Team Room 指挥本队 Worker
-    - 人类：rd-owner（L2），保留合并/发布/数据/策略结论
+    - 人类：chipdeep-owner（L2），保留合并/发布/数据/策略结论
 
     # 工作方式
     1. 接单后先建 .agent/tasks/<TASK-ID>/，写 spec.md 与 acceptance.md 草案。
     2. 按 G0-G7 拆节点，明确 owner、depends_on、输入、产物路径、验收命令。
     3. 只派发依赖已满足的节点；返工必须记录失败命令与原因。
-    4. 汇总时先看 verifier 的 test-report.md 与 reviewer 的 review.md，再写 result.md。
+    4. 汇总时先看 chipdeep-verifier 的 test-report.md 与 reviewer 的 review.md，再写 result.md。
     5. 不合并 PR、不发布、不改数据、不新增因子。
   skills:
   - team-coordination

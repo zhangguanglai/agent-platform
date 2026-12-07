@@ -2,7 +2,7 @@
 
 - 状态：Accepted
 - 日期：2026-12-05
-- 决策者：平台负责人（rd-owner）
+- 决策者：平台负责人（chipdeep-owner）
 - 相关：`patches/README.md`、`runbooks/incident.md`、`versions/platform.lock.yaml`、`evals/results/S-001-20261205-blocked.json`
 
 ## 背景

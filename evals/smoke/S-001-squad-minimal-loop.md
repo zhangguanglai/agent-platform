@@ -10,7 +10,7 @@
 | # | 动作 | 通过证据 | 失败判据 |
 |:--|:--|:--|:--|
 | 1 | 在 Manager 房间发：「列出当前团队、每个 Worker 的 runtime 与 model，用表格输出」 | 回复含 5 个 Worker 且 `deepseek-harness` / `deepseek-flash` 正确 | 缺 Worker、模型写成其他值、直接返回报错 |
-| 2 | 在 Team 房间发：「读取仓库 README 顶部冻结声明，用 3 条 bullet 复述，不要改代码」 | Leader 分派给 `repo-analyst`，回复有 3 条 bullet 且不出现代码改动 | Leader 自己回答（未分派）、改了文件、回复为空 |
+| 2 | 在 Team 房间发：「读取仓库 README 顶部冻结声明，用 3 条 bullet 复述，不要改代码」 | Leader 分派给 `chipdeep-repo-analyst`，回复有 3 条 bullet 且不出现代码改动 | Leader 自己回答（未分派）、改了文件、回复为空 |
 | 3 | 检查 Dashboard Trace | 有模型调用 + 工具调用 + token 计数 | 只有一条消息、无工具调用、token 为 0 |
 | 4 | 检查容器日志 | `docker logs agentteams-worker-dev-lead --tail 50` 无 `E2EE` 报错 | 出现 E2EE / 认证失败 / 反复重启 |
 | 5 | 检查仓库 | `git status --short` 干净 | 出现未提交改动（说明只读任务写了文件） |
@@ -31,5 +31,5 @@
 
 ## 已知不稳定点
 
-- Leader 有时会跳过 `repo-analyst` 自己回答 → 判 FAIL，属委派边界失效，需在 `prompts/leader.md` 与 Worker `identity` 里加约束。
+- Leader 有时会跳过 `chipdeep-repo-analyst` 自己回答 → 判 FAIL，属委派边界失效，需在 `prompts/leader.md` 与 Worker `identity` 里加约束。
 - 房间消息可能因 Matrix 投递延迟重复 → 只以最终 `result.md` 或最后一条确定性回复为准。

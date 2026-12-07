@@ -35,7 +35,7 @@
 
 ```text
 [TASK-0004] 状态：in_progress
-节点：G3 实现（python-dev）
+节点：G3 实现（chipdeep-python-dev）
 证据：ai/task-0004-xxx @ 1a2b3c4，pytest 42 passed
 风险：改了 core.py 的 3 个模块，超出 3 模块上限
 需要你决定：是否拆分任务

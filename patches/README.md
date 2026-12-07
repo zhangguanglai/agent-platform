@@ -37,7 +37,7 @@
 
 - 任务轨：`python scripts/smoke_task.py --apply` 一条命令从派发跑到 `main=completed`（见 HANDOFF 第 27 条）。
 - 对话轨：向 Leader 或个人房间直接发消息，**即使这一轮用了工具**（`tool.begin`/`tool.end`）也能回复。
-  实测（dev-lead，`pending` 非空）：`13:01:05 tool.end → 13:01:07 inference.end → 房间收到 "pong10 Sun Dec 6 13:01:05 UTC 2026"`；
+  实测（chipdeep-lead，`pending` 非空）：`13:01:05 tool.end → 13:01:07 inference.end → 房间收到 "pong10 Sun Dec 6 13:01:05 UTC 2026"`；
   唯一剩余噪音是 0004 路径上的一条 `matrix.failed "worker runtime state changed"`（陈旧 execution，不影响本轮）。
 - 0008/0010/0011 三片是「围栏兜底」：上游把 execution 标成 `needs_verification` 后，本桥不再把消息判死，
   而是完成交付并结束该 execution。代价是该 execution 的执行回执不入库（对话场景不需要回执）。

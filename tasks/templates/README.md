@@ -4,12 +4,12 @@
 
 | 文件 | 谁写 | 门 |
 |:--|:--|:--|
-| `spec.md` | `repo-analyst` | G1 |
-| `acceptance.md` | `repo-analyst` | G1 |
-| `plan.md` | `python-dev` / Leader | G2 |
+| `spec.md` | `chipdeep-repo-analyst` | G1 |
+| `acceptance.md` | `chipdeep-repo-analyst` | G1 |
+| `plan.md` | `chipdeep-python-dev` / Leader | G2 |
 | `progress/<date>.md` | 执行者 | G3 |
 | `test-report.md` | `verifier` | G4 |
-| `review.md` | `code-reviewer` | G5 |
+| `review.md` | `chipdeep-code-reviewer` | G5 |
 | `result.md` | Team Leader | G5 后 |
 
 ## ID 与分支

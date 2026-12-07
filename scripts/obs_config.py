@@ -7,7 +7,7 @@ is meant to be copied in and executed there:
     docker cp scripts/obs_config.py agentteams-controller:/tmp/obs_config.py
     docker exec agentteams-controller python3 /tmp/obs_config.py get
     docker exec agentteams-controller python3 /tmp/obs_config.py put /tmp/obs_payload.json
-    docker exec agentteams-controller python3 /tmp/obs_config.py apply dev-lead repo-analyst
+    docker exec agentteams-controller python3 /tmp/obs_config.py apply chipdeep-lead chipdeep-repo-analyst
     docker exec agentteams-controller python3 /tmp/obs_config.py traces --limit 5
 
 It never prints secrets: ``get`` redacts ``secretKey``/``collectorHeaders``; ``put`` prints
@@ -114,7 +114,7 @@ def main(argv: list[str]) -> int:
             return 2
         return cmd_put(rest[0])
     if cmd == "apply":
-        return cmd_apply(rest or ["dev-lead", "repo-analyst", "python-dev", "verifier", "code-reviewer"])
+        return cmd_apply(rest or ["chipdeep-lead", "chipdeep-repo-analyst", "chipdeep-python-dev", "verifier", "chipdeep-code-reviewer"])
     if cmd == "traces":
         limit = 5
         if "--limit" in rest:

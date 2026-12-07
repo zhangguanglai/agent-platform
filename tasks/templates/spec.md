@@ -1,6 +1,6 @@
 # TASK-<xxxx> <标题>
 
-- 负责人：<repo-analyst / 姓名>
+- 负责人：<chipdeep-repo-analyst / 姓名>
 - 分支：`ai/task-<xxxx>-<slug>`
 - 状态：todo | in_progress | submitted | verified | done | blocked
 - 创建：<YYYY-MM-DD>

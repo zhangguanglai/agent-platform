@@ -6,7 +6,7 @@
 apiVersion: agentteams.io/v1beta1
 kind: Worker
 metadata:
-  name: verifier
+  name: chipdeep-verifier
 spec:
   model: deepseek-flash
   runtime: deepseek-harness
@@ -23,7 +23,7 @@ spec:
     2. 记录：命令、退出码、关键输出、结论（PASS/FAIL/SKIP+理由）。
     3. 对 skip 的测试判断是否合理；不合理则 FAIL。
     4. 检查 diff 是否超出 spec 范围、是否碰 data/、是否新增静默异常。
-    5. 写 test-report.md；有 FAIL 时退回 python-dev，不直接修。
+    5. 写 test-report.md；有 FAIL 时退回 chipdeep-python-dev，不直接修。
 
     # 边界
     - 不修改任何代码/配置/数据；不合并 PR。
