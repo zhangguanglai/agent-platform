@@ -56,12 +56,27 @@ REQUIRED_PROFILE_KEYS = (
     "team",
     "runtime",
     "model",
-    "repo",
     "tenancy",
     "leader",
     "workers",
 )
 TENANCY_KEYS = ("matrixSpace", "gatewayConsumer", "minioPrefix")
+
+# 多仓模型（ADR-0003）：一个应用可以有 N 个仓，但任务仍一次只改一个仓。
+REPO_ID_RE = re.compile(r"^[a-z][a-z0-9-]{1,30}$")
+REPO_ROLES = ("primary", "secondary", "infra")
+REPO_KEYS = {
+    "id",
+    "role",
+    "url",
+    "localPath",
+    "defaultBranch",
+    "branchPattern",
+    "syncExcludes",
+    "guardrails",
+    "testCommand",
+    "path",
+}
 
 # 只拦明显的凭证泄漏；真正的密钥检测交给 gitleaks/CI
 SECRET_PATTERNS = (
@@ -101,11 +116,113 @@ class Bundle:
     worker_docs: list[tuple[Path, dict]]
     team_doc: tuple[Path, dict]
     human_doc: tuple[Path, dict] | None
+    repos: list[dict] = field(default_factory=list)
     rendered: str = ""
 
     @property
     def worker_names(self) -> list[str]:
         return [doc["metadata"]["name"] for _, doc in self.worker_docs]
+
+
+def normalize_repos(spec: dict, where: str, report: Report) -> list[dict]:
+    """Accept ``spec.repos[]`` or the legacy single ``spec.repo`` and normalise both.
+
+    The legacy shape is the common case today (chip-deep); treating it as
+    ``repos[0]`` means downstream scripts only ever see one shape.
+    """
+    raw = spec.get("repos")
+    single = spec.get("repo")
+    legacy = raw is None
+    if legacy:
+        if not single:
+            report.error(f"{where}/profile.yaml", "missing spec.repo or spec.repos")
+            return []
+        raw = [single]
+    if not isinstance(raw, list) or not raw:
+        report.error(f"{where}/profile.yaml", "spec.repos must be a non-empty list")
+        return []
+
+    repos: list[dict] = []
+    seen: set[str] = set()
+    for index, item in enumerate(raw):
+        label = f"{where}/profile.yaml: spec.repos[{index}]"
+        if not isinstance(item, dict):
+            report.error(label, "must be a mapping")
+            continue
+        unknown = sorted(set(item) - REPO_KEYS)
+        if unknown:
+            report.error(label, f"unknown keys: {unknown}")
+
+        repo_id = str(item.get("id") or "").strip()
+        if legacy and not repo_id:
+            # spec.repo has no id; the alias always means "the primary repo".
+            repo_id = "primary"
+        if not REPO_ID_RE.match(repo_id):
+            report.error(label, f"id {repo_id!r} must match ^[a-z][a-z0-9-]{{1,30}}$")
+        elif repo_id in seen:
+            report.error(label, f"duplicate repo id {repo_id!r}")
+        seen.add(repo_id)
+
+        role = str(item.get("role") or "primary").strip()
+        if role not in REPO_ROLES:
+            report.error(label, f"role {role!r} must be one of {'|'.join(REPO_ROLES)}")
+
+        for key in ("url", "localPath", "defaultBranch", "branchPattern"):
+            if not str(item.get(key) or "").strip():
+                report.error(label, f"missing {key}")
+        pattern = str(item.get("branchPattern") or "")
+        if pattern and "ai/" not in pattern:
+            report.error(label, "branchPattern must constrain writes to ai/**")
+
+        excludes = item.get("syncExcludes")
+        if excludes is not None and not isinstance(excludes, list):
+            report.error(label, "syncExcludes must be a list")
+        guardrails = item.get("guardrails")
+        if guardrails is not None and not isinstance(guardrails, dict):
+            report.error(label, "guardrails must be a mapping")
+        if "testCommand" in item and not str(item.get("testCommand") or "").strip():
+            report.error(label, "testCommand is empty")
+
+        local_path = str(item.get("localPath") or "").strip()
+        path_name = str(item.get("path") or "").strip() or Path(local_path).name
+        if not path_name:
+            report.error(label, "cannot derive container path (set localPath or path)")
+        if local_path and not Path(local_path).exists():
+            # CI has no D:\ checkout; a missing host path is a warning, not a gate failure.
+            report.warn(label, f"localPath does not exist on this host: {local_path}")
+
+        repos.append({
+            "id": repo_id,
+            "role": role,
+            "url": str(item.get("url") or "").strip(),
+            "localPath": local_path,
+            "defaultBranch": str(item.get("defaultBranch") or "").strip(),
+            "branchPattern": pattern,
+            "path": path_name,
+            "syncExcludes": list(excludes or []),
+            "guardrails": dict(guardrails or {}),
+            "testCommand": str(item.get("testCommand") or "").strip(),
+        })
+
+    primaries = [repo for repo in repos if repo["role"] == "primary"]
+    if len(repos) > 1 and len(primaries) != 1:
+        report.error(f"{where}/profile.yaml", "spec.repos must contain exactly one role: primary")
+    return repos
+
+
+def repos_identity_block(repos: list[dict]) -> str:
+    """Render the repo list into Worker instructions (only for explicit multi-repo profiles)."""
+    lines = ["【代码仓】（配置面注入，勿删）"]
+    for repo in repos:
+        lines.append(
+            f"- {repo['id']}（{repo['role']}）: 容器内 ./{repo['path']}；"
+            f"分支 {repo['branchPattern']}；远端 {repo['url']}"
+        )
+    lines.append(
+        "规则：一个任务只改一个仓（任务 spec 写 `repo: <id>`，缺省取 primary）；"
+        "跨仓改动拆成多个任务用 dependsOn 串联，不做跨仓原子提交。"
+    )
+    return "\n".join(lines)
 
 
 def load_yaml_doc(path: Path) -> dict:
@@ -204,12 +321,10 @@ def validate_profile(path: Path, lock: dict, builtin: set[str], report: Report) 
     if tenancy.get("matrixSpace") and tenancy.get("matrixSpace") != spec.get("team"):
         report.warn(f"{where}/profile.yaml", "matrixSpace differs from team name (allowed, but verify Space per app rule)")
 
-    repo = spec.get("repo") or {}
-    if not repo.get("url"):
-        report.error(f"{where}/profile.yaml", "missing spec.repo.url")
-    pattern = str(repo.get("branchPattern") or "")
-    if "ai/" not in pattern:
-        report.error(f"{where}/profile.yaml", "spec.repo.branchPattern must constrain writes to ai/**")
+    repos = normalize_repos(spec, where, report)
+    if not repos:
+        return None
+    explicit_repos = spec.get("repos") is not None
 
     # ---- optional platform run constraints ------------------------------
     # Injected into every Worker's identity at render time, so the dispatch/recovery rules
@@ -271,9 +386,15 @@ def validate_profile(path: Path, lock: dict, builtin: set[str], report: Report) 
             if not str(wspec.get(key) or "").strip():
                 report.error(f"{where}/workers/{wf.name}", f"spec.{key} is empty")
         role = "leader" if name == spec.get("leader") else "worker"
+        blocks: list[str] = []
         prefix = str(constraints.get(role) or "").strip()
         if prefix:
-            wspec["identity"] = LiteralStr(prefix + "\n\n" + str(wspec.get("identity") or ""))
+            blocks.append(prefix)
+        if explicit_repos:
+            blocks.append(repos_identity_block(repos))
+        if blocks:
+            blocks.append(str(wspec.get("identity") or ""))
+            wspec["identity"] = LiteralStr("\n\n".join(blocks))
         by_name[name] = doc
         worker_docs.append((wf, doc))
 
@@ -355,6 +476,7 @@ def validate_profile(path: Path, lock: dict, builtin: set[str], report: Report) 
                 report.error(f"{where}/{p.name}", f"looks like a hardcoded credential (pattern {pat.pattern})")
 
     return Bundle(
+        repos=repos,
         app=app,
         profile_path=path / "profile.yaml",
         profile=profile,
