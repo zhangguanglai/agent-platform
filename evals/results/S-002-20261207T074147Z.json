@@ -1,0 +1,29 @@
+{
+  "task_id": "task-43bb115a95630cca36473b2c95b796c0",
+  "team": "tradingagents-squad",
+  "leader": "tradingagents-lead",
+  "status": "completed",
+  "verdict": "completed",
+  "nodes": [
+    {
+      "id": "smoke-report",
+      "assignedTo": "tradingagents-verifier",
+      "status": "completed"
+    }
+  ],
+  "wakes": [],
+  "seeding": {
+    "enabled": true,
+    "log": ".tmp\\seed-20261207T073907Z.log",
+    "exec_ids": [
+      "exec-62107318745"
+    ]
+  },
+  "executions": [],
+  "started_at": "2026-12-07T07:39:07.119220+00:00",
+  "finished_at": "2026-12-07T07:41:47.955095+00:00",
+  "acceptance": {
+    "has_40hex_sha": true,
+    "no_failed_executions": true
+  }
+}

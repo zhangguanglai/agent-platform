@@ -768,6 +768,17 @@ python scripts/smoke.py
       （11 个 tar，1.6MB，不入库）；旧 Team 与旧 Human（`rd-owner`、`ta-owner`）已删除。
     - 结果：chipdeep 5/5 + tradingagents 6/6 Running，两个 Team Active，LeaderReady=true，
       `skillWarnings` 全空，identity 含「平台运行约束」。房间/任务历史按旧名留在旧会话里。
+34. **S-002：tradingagents 小队最小闭环（2026-12-07）**
+    - `scripts/smoke_task.py` 现按 `--scene` 区分场景（S-001 chipdeep / S-002 tradingagents），
+      仓库路径从 profile 的 `spec.repo` 或 `spec.repos[0]` 解析，播种目录名与 profile 的
+      `path` 一致（`./tradingagents`，不是宿主目录名）。
+    - 实跑：`python scripts/smoke_task.py --scene S-002 --apply --prewake` → 主任务
+      `task-43bb115a…`，**160 秒 completed**，Leader 拆成 1 个节点派给 `tradingagents-verifier`，
+      Worker 报告 HEAD `10029132…`、分支 `main`、最近 3 条提交，`git status --short` 为空。
+    - 核对：报告里的 SHA 与宿主仓 `git rev-parse HEAD` **逐位一致**（不是背出来的）。
+    - 场景文档：`evals/smoke/S-002-squad-minimal-loop.md`；证据
+      `evals/results/S-002-20261207T074147Z.json`。
+    - 结论：第二个作战单元的「Manager → Leader → Worker → 结果」链路成立，多小队不是摆设。
 
 以上第 7–33 条的处置原则见 `docs/adr/0002-upstream-defect-handling.md`：默认停在 L1（配置绕行），
 L2（补丁）只给 `prepare-skills` 竞态与「跳过分支加一行 trace」留了口子。上游 issue 草稿现有 5 份
