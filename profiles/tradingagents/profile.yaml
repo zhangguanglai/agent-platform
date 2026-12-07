@@ -47,15 +47,15 @@ spec:
     gatewayConsumer: trading-squad
     minioPrefix: trading-squad/
 
-  leader: trading-lead
+  leader: ta-lead
   human: ta-owner
   workers:
-    - trading-lead
-    - backend-dev
-    - research-dev
-    - frontend-dev
-    - verifier
-    - code-reviewer
+    - ta-lead
+    - ta-backend-dev
+    - ta-research-dev
+    - ta-frontend-dev
+    - ta-verifier
+    - ta-code-reviewer
 
   # 应用级守卫：同时被 skills/src/tradingagents-guardrails 与 policies/ 引用
   guardrails:

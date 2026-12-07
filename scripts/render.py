@@ -508,6 +508,37 @@ def render_bundle(bundle: Bundle, lock: dict) -> str:
     return "\n".join(chunks)
 
 
+def check_unique_worker_names(profile_dirs: list[Path], report: Report) -> None:
+    """Worker names are global on the platform, not scoped to a Team.
+
+    `agt apply` matches Workers by name, so two apps declaring the same Worker
+    name silently rewrites the first app's Worker (identity and skills) instead
+    of creating a second one; the Team create then fails with
+    "Worker X is already a member of Team Y". Fail the render here so the
+    collision is caught at review time, before anything touches the platform.
+    """
+
+    owner: dict[str, str] = {}
+    for path in profile_dirs:
+        for wf in sorted((path / "workers").glob("*.yaml")):
+            try:
+                doc = load_yaml_doc(wf)
+            except Exception:  # invalid YAML is reported by validate_profile
+                continue
+            meta = doc.get("metadata") or {}
+            name = meta.get("name")
+            if not name:
+                continue
+            if name in owner and owner[name] != path.name:
+                report.error(
+                    f"profiles/{path.name}/workers/{wf.name}",
+                    f"worker name {name!r} is already used by profile {owner[name]!r}; "
+                    "worker names are global — prefix them with the app (e.g. ta-verifier)",
+                )
+            else:
+                owner.setdefault(name, path.name)
+
+
 def discover_profiles(report: Report) -> list[Path]:
     if not PROFILES_DIR.is_dir():
         report.error("profiles", "directory missing")
@@ -530,6 +561,7 @@ def main(argv: list[str] | None = None) -> int:
     report = Report()
 
     profile_dirs = discover_profiles(report)
+    check_unique_worker_names(profile_dirs, report)
     if args.list:
         for p in profile_dirs:
             print(p.name)

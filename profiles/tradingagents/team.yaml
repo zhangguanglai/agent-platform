@@ -15,15 +15,15 @@ spec:
     name: admin
     matrixUserId: '@admin:matrix-local.agentteams.io:18080'
   workerMembers:
-  - name: trading-lead
+  - name: ta-lead
     role: team_leader
-  - name: backend-dev
+  - name: ta-backend-dev
     role: worker
-  - name: research-dev
+  - name: ta-research-dev
     role: worker
-  - name: frontend-dev
+  - name: ta-frontend-dev
     role: worker
-  - name: verifier
+  - name: ta-verifier
     role: worker
-  - name: code-reviewer
+  - name: ta-code-reviewer
     role: worker

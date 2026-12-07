@@ -42,6 +42,18 @@ docker cp skills/src/chipdeep-guardrails agentteams-controller:/root/worker-skil
 > 上传后确认 `ls /root/worker-skills` 包含新目录。
 > `-f` 需要一个**恰好一个顶层目录**的 ZIP；`scripts/build_skills.py` 产出的就是这种结构。
 
+### 3.1 Worker 名全局唯一 + 技能怎么才算真到位（2026-12-07 教训）
+
+- **Worker 名在平台上全局唯一，且同名即覆盖**。`agt apply` 遇到同名 Worker 不是报错，而是把它的
+  identity/skills 改成新配置；随后建 Team 才会以 `already a member of Team X` 失败——此时伤害已经造成。
+  所以 `render.py` 会跨 profile 检查重名；新增应用时先想清楚前缀（如 `ta-*`）。
+- `agt skill publish -f <zip>` **只写资产目录**，不会进 Worker；`agt get workers -o json` 里
+  仍会出现 `Skill assignment warning: ... Worker copy missing`。
+- 真正生效的三步：把技能目录放到 controller `/root/worker-skills/<skill>/`（含 `SKILL.md`）→
+  重 `agt apply`（warning 清零）→ `agt worker sleep --name X` 再 `agt worker ensure-ready --name X`，
+  技能才会物化到 `/root/agentteams-fs/agents/<worker>/skills/<skill>`。
+  不重启的 Worker 目录是空的，但 controller 上层已不报 warning——**验收要进容器看目录**。
+
 ## 4. 应用
 
 ```powershell

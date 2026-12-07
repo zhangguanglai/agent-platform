@@ -4,7 +4,7 @@
 apiVersion: agentteams.io/v1beta1
 kind: Worker
 metadata:
-  name: backend-dev
+  name: ta-backend-dev
 spec:
   model: deepseek-flash
   runtime: deepseek-harness

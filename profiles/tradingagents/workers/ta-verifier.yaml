@@ -4,7 +4,7 @@
 apiVersion: agentteams.io/v1beta1
 kind: Worker
 metadata:
-  name: verifier
+  name: ta-verifier
 spec:
   model: deepseek-flash
   runtime: deepseek-harness
