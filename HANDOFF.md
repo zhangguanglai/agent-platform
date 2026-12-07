@@ -780,6 +780,28 @@ python scripts/smoke.py
       `evals/results/S-002-20261207T074147Z.json`。
     - 结论：第二个作战单元的「Manager → Leader → Worker → 结果」链路成立，多小队不是摆设。
 
+35. **tradingagents 任务卡死：worker token 1 小时过期且无续期（2026-12-07）**
+    - 现象：任务房间 `!KYW9ckwGhoktwpJRNQ…` 的 `triage-review` 节点卡在 in_progress，
+      `tradingagents-lead` 与 `tradingagents-code-reviewer` 每 2 秒刷
+      `matrix.failed: Task recovery request failed (HTTP 401); read the current Task before retrying`；
+      Dashboard 上该节点显示「执行失败」，admin 的消息全未读。
+    - 根因一：worker bearer token 在 `/var/run/secrets/agentteams/token`（volume
+      `agentteams-worker-<name>-auth`），JWT `exp-iat=3600` 秒；全部 worker 的 `iat≈09:45Z`，
+      **没有任何续期机制**。过期后 `lib/task_recovery.py:66` 对 401 抛 `RecoveryUnavailable`，
+      恢复请求永远失败，`matrix_bridge` 卡在固定 pending 上，新消息无法派发。
+      `agt worker sleep/wake` 复用同一容器与卷，**不会**刷新 token；
+      `agt update worker --name X --image <img>` 重建容器才会拿到新 token。
+    - 根因二：最初的失败是模型网关瞬时 `WEB_PROVIDER_ERROR`（`api key ****50fc is invalid`），
+      同一个 key 手动请求 `HTTP 200 / 0.36s`，属于上游瞬时故障，不是配置错误。
+    - 处置：6 个 tradingagents worker 全部 `agt update worker` 到
+      `agentteams-harness-deepseek:v1.2.9-p20`（顺带补齐 ⑤/⑯ 的运行时补丁）并刷新 token；
+      卡死任务 `task-c3799e8fd762ee20bf78402805ce206d` 以「token 过期 + 陈旧恢复阻塞」取消
+      （cancellation `902aad5c…`），并按原需求重新向 leader 发起。
+    - 未解决：leader 收到新请求后 `inference.begin` 长跑（CPU 100%+、无 tool 事件、无 end），
+      网关实测正常，已 `agt worker sleep` 止损；下一步按「harness 会话恢复 + 模型调用」方向查。
+    - 建议：token 续期要做成平台能力（controller 定时刷新 SA token volume，或 worker 恢复前重读并申请新 token），
+      否则任何 worker 运行满 1 小时后都会进入「恢复恒 401」的不可用状态。
+
 以上第 7–33 条的处置原则见 `docs/adr/0002-upstream-defect-handling.md`：默认停在 L1（配置绕行），
 L2（补丁）只给 `prepare-skills` 竞态与「跳过分支加一行 trace」留了口子。上游 issue 草稿现有 5 份
 （新增 `agentteams-03-ingested-inputs-never-dispatched.md`），均**尚未提交**，在 `docs/upstream-issues/`
@@ -1034,6 +1056,8 @@ docker exec agentteams-controller sh -c "agt gateway mcps call github --tool get
 2. python scripts/smoke.py          # 一次拿到容器 / Worker / Team / Dashboard 状态
 3. 汇总“已完成 / 未完成 / 当前阻塞”
 4. 从 HANDOFF.md 的 P2 继续（P0/P1 已完成，不要重做）
+5. 若 Worker 刷 `Task recovery request failed (HTTP 401)`，先查 worker token 是否过期
+   （§6.1 第 35 条：token 有效期 1 小时且无自动续期，过期后恢复恒 401）
 
 P2 的当前入口是“S-001 闭环不通过”（见 §7 P2.2 与 §6.1 第 7–10 条）：
 - 先看 `evals/results/S-001-20261205-blocked.json` 了解实跑证据；
@@ -1058,6 +1082,10 @@ P2 的当前入口是“S-001 闭环不通过”（见 §7 P2.2 与 §6.1 第 7�
 9. ~~GitHub 访问方式~~ ✅ 已定并跑通：GitHub App + token，取环境变量 `github_pat`；权限补齐后 PR #1 已开出且 CI 全绿。
 10. **PR #1 谁来合**：`main` 受保护、CI 已过，合并是人类的动作（Agent 不自动合并）。
 11. **`ai/bootstrap-platform` 是否作为长期分支策略**：后续每个平台改动都走 `ai/<change>` + PR，还是要一个 `platform-backlog` 分支？
+12. **worker token 续期方式**（§6.1 第 35 条）：A) 等上游 controller 定时刷新 token volume；
+    B) 平台侧加轮换脚本（定时重建 token 并重启 worker）；
+    C) 每次任务前 `agt update worker --image` 强制重建（会中断会话）。
+    当前应急用 C，建议补 B。
 10. **新问题**：S-001 暴露的 Leader 收口缺陷（§6.1 第 9、10 条）要不要改上游（给 AgentTeams 提 issue 或打补丁）？不改就只能靠人工唤醒与人工推进节点。
 
 ---
