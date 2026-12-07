@@ -11,14 +11,27 @@
 | 项 | 事实 |
 |:--|:--|
 | 宿主路径 | `D:\MyWorkspace\TradingAgents-AShare` |
-| 远端 | `https://github.com/zhangguanglai/trading_agents.git` |
-| 规模 | 448 个文件、15.6 MB（另有 `.venv` 269 MB，**必须排除**） |
-| 当前分支 | `chore/vps-cicd-ops`（工作树有未提交改动，接入前要处理） |
+| 远端 | `https://github.com/zhangguanglai/trading_agents.git`（另有 upstream `KylinMountain/TradingAgents-AShare`） |
+| 规模 | 448 个文件、15.6 MB（`.venv` **309.7 MB**、`data/` 4.3 MB、`frontend/node_modules/` 存在，三者都必须排除） |
+| 当前分支 | 已清理：`main` @ `1002913`，`git status` 干净（原 WIP 已 stash 备份，见下） |
 | 后端 | Python ≥3.10、`pyproject.toml`（tradingagents 0.5.0）、FastAPI + LangGraph + langchain + akshare/tushare |
 | 前端 | `frontend/`，React + TypeScript（`tradingagents-dashboard`），脚本 dev/build/lint/preview |
-| 测试 | `tests/` 下 pytest；收集命令 `PYTHONPATH=/opt/pylibs python -m pytest -q --collect-only` |
+| 测试 | `tests/` 下 pytest；宿主实跑 `python -m pytest --collect-only -q` → **170 tests collected**（pytest 9.0.2 / Python 3.12.1） |
 | CI | `.github/workflows/ci-checks.yml`、`docker-publish.yml` |
 | 仓内约定 | 没有 `AGENTS.md` / `CLAUDE.md`，需要平台侧补 guardrails 技能 |
+
+### 1.1 已定决策（2026-12-07）
+
+| 决策 | 结论 | 影响 |
+|:--|:--|:--|
+| 前端是否拆仓 | **不拆**：保持单仓，`frontend/` 作为目录随 `backend` 仓一起同步 | `repos[]` 只写一条 `backend`（`role: primary`）；P4「多仓演练」本轮不做，留作将来 |
+| 工作树 | **接入前清理**：已 stash 全部 WIP（`pre-onboarding WIP 20261207-140013`），从干净 `main` 开始 | 补丁与文件清单备份在 `agent-platform/.tmp/ta-wip-20261207-140013.{patch,status}`；恢复用 `git stash pop` |
+| token | **已授权**：PAT 具备 `trading_agents` 的 `contents:write` + `pull_requests:write` | #33 可直接开 PR；首次使用仍要验证（PR 是否落到正确仓） |
+
+> 网络注意：本机 `git fetch` 到 github.com:443 时通时断（`ls-remote` 成功、`fetch` 多次 Connection reset）。
+> 当前 `main` 停在 `1002913`，远端已知头是 `6ddfbcf`。接入 P3 前必须重试 fetch 并快进，
+> 否则同步的是一个落后版本。
+
 
 ## 2. 与平台模型的映射
 
@@ -29,7 +42,7 @@
 | Matrix Space | 同名 `trading-squad`（一个应用一个 Space） |
 | Consumer / MinIO 前缀 | `agentteams-tradingagents` |
 | Worker（建议 5 个） | `trading-lead`（Leader）、`py-dev`、`fe-dev`、`verifier`、`reviewer` |
-| repos[] | 目前一条 `backend`（`role: primary`）；若前端拆仓，加 `web`（`role: secondary`） |
+| repos[] | **单仓**：一条 `backend`（`role: primary`），`frontend/` 作为目录随它同步；若将来前端独立成仓，再加 `web`（`role: secondary`） |
 | 技能 | 新增 `tradingagents-guardrails`（与 `chipdeep-guardrails` **语义相反**，不能复用） |
 | eval | `S-002`：只读汇报 HEAD + 最近 3 条提交 + pytest 收集数 |
 
@@ -87,9 +100,10 @@
   PR 到 `trading_agents` → CI → 人工合并。
 - 验收：PR 里只有该仓的改动，且没有 `data/`、`.venv/` 污染。
 
-### P4 多仓演练（可选，前端拆仓后）
+### P4 多仓演练（本轮不做）
 
-- 加 `web` 仓，跑一个只改前端的任务，验证「一个任务一个仓」与 `dependsOn` 跨仓串联。
+- 决策已定：前端不拆仓，本轮只做单仓。`repos[]` 的跨仓能力由 #31–#33 实现并保留，
+  待出现第二个真实仓（部署仓或独立前端仓）时再演练「一个任务一个仓 + `dependsOn` 跨仓串联」。
 
 ## 5. 验收清单
 
@@ -107,7 +121,7 @@
 | 风险 | 影响 | 处理 |
 |:--|:--|:--|
 | 工作树脏（docs 改动 + `.trae/`） | `repo_sync` 会把未提交改动带进容器 | 接入前要求 `git status` 干净或明确指定分支 |
-| `.venv` 269 MB | 同步变成分钟级、撑爆沙箱配额 | `syncExcludes` 默认排除（#32） |
+| `.venv` 309.7 MB | 同步变成分钟级、撑爆沙箱配额 | `syncExcludes` 默认排除（#32） |
 | 无外网 | 容器内 `pip install` 失败（平台已用 `/opt/pylibs` 本机包解决） | 测试走 `PYTHONPATH=/opt/pylibs` |
 | 前端无 `node_modules` | `npm run build` 在容器内不可用 | 前端验证放宿主；容器内只做静态检查 |
 | guardrails 语义相反 | 直接复用 chip-deep 技能会禁掉 TA 的核心工作 | 单独技能（#35） |
