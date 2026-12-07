@@ -101,12 +101,41 @@ def mutate_empty_identity(root: Path) -> None:
     dump(path, doc)
 
 
+def _two_repos(root: Path) -> dict:
+    """Turn chip-deep into a two-repo profile (ADR-0003 shape)."""
+    path = root / "profiles" / "chip-deep" / "profile.yaml"
+    doc = load(path)
+    spec = doc["spec"]
+    spec["repos"] = [
+        {"id": "backend", "role": "primary", "url": "https://github.com/x/backend.git",
+         "localPath": str(root), "defaultBranch": "main", "branchPattern": "ai/<task-id>-<slug>"},
+        {"id": "web", "role": "secondary", "url": "https://github.com/x/web.git",
+         "localPath": str(root), "defaultBranch": "main", "branchPattern": "ai/<task-id>-<slug>"},
+    ]
+    spec.pop("repo", None)
+    return doc
+
+
+def mutate_duplicate_repo_id(root: Path) -> None:
+    doc = _two_repos(root)
+    doc["spec"]["repos"][1]["id"] = "backend"
+    dump(root / "profiles" / "chip-deep" / "profile.yaml", doc)
+
+
+def mutate_repo_branch_pattern(root: Path) -> None:
+    doc = _two_repos(root)
+    doc["spec"]["repos"][0]["branchPattern"] = "feature/<slug>"
+    dump(root / "profiles" / "chip-deep" / "profile.yaml", doc)
+
+
 CASES = [
     ("render.py", "duplicate worker name", mutate_duplicate_worker, "duplicate"),
     ("render.py", "team leader not in workers", mutate_leader_missing, "team_leader"),
     ("render.py", "unknown skill reference", mutate_unknown_skill, "unknown skill"),
     ("render.py", "image not pinned by digest", mutate_unpinned_image, "digest-pinned"),
     ("render.py", "empty identity", mutate_empty_identity, "identity"),
+    ("render.py", "duplicate repo id", mutate_duplicate_repo_id, "duplicate repo id"),
+    ("render.py", "repo branch pattern outside ai/", mutate_repo_branch_pattern, "branchPattern"),
     ("build_skills.py", "skill frontmatter name mismatch", mutate_skill_frontmatter, "frontmatter name"),
 ]
 
