@@ -141,6 +141,34 @@ sequenceDiagram
 **判定顺序**：先看任务表（`agt task get`），再看房间事件（Matrix 历史），再看
 推理（Langfuse trace），最后看环境（`docker logs`）。四层依次收窄，跳步会误判。
 
+### 2.2 一个应用、多个代码仓（ADR-0003，规划中）
+
+第 4 层业务应用可能拆成多个仓（后端 / 前端 / 部署）。平台的处理方式：
+
+```text
+应用 appId ──┬── 一个 Team（chipdeep-squad / trading-squad）
+             ├── 一个 Gateway Consumer + 一个 MinIO 前缀 + 一个 Matrix Space
+             ├── 一组 Worker（共享 skills / prompts / guardrails）
+             └── N 个仓（spec.repos[]）
+                   ├── backend  role: primary    → 任务默认目标
+                   ├── web      role: secondary
+                   └── infra    role: infra
+```
+
+规则（详见 [ADR-0003](adr/0003-multi-repo-app-model.md)）：
+
+1. **不按仓拆 Team**：仓是任务级属性，不是组织边界。
+2. **一个任务只改一个仓**：任务 spec 带 `repo: <id>`；跨仓改动拆成多个任务，用 `dependsOn` 串成 DAG，
+   不做跨仓原子提交。
+3. **同步与 PR 都按仓路由**：`repo_sync` 把每个仓放到 `/workspace/<basename>` 与沙箱 `./<basename>`；
+   `repo_bridge` 只从任务指定的仓抽 patch、只向该仓开 PR。
+4. **业务仓不进版本锁**：`versions/platform.lock.yaml` 只锁平台镜像与补丁，业务版本由业务仓自己的 tag 表达。
+5. **issue 路由靠标签**：`app:<appId>` + `repo:<id>`；缺省取 `primary`，不猜。
+
+现状：`spec.repo`（单仓）仍是合法写法，render 会把它归一成 `repos[0]`；
+多仓改造按 [issues #31–#34](https://github.com/zhangguanglai/agent-platform/issues/31) 推进，
+第二个应用的接入见 [tradingagents-onboarding.md](planning/tradingagents-onboarding.md)。
+
 ---
 
 ## 3. 四条硬边界（ADR-0001）

@@ -824,13 +824,26 @@ L2（补丁）只给 `prepare-skills` 竞态与「跳过分支加一行 trace」
      重启后 3 分钟日志无 `inference.failed` / `refusing to replace`；`smoke.py` 0 error / 0 warning。
    - 回滚：`git revert` 该提交 → `render.py` → `agt apply` → `sleep`/`wake`（身份是纯文本，无状态迁移）。
 
-### P3：接入 tradingagents
+### P3：接入 tradingagents —— 📝 已规划（2026-12-07）
 
-1. 先确定模式：纯代码仓 / 代码 + 服务 / 纯服务。
-2. 建 `profiles/tradingagents/`。
-3. 建独立 Team、Gateway Consumer、MinIO 前缀。
-4. 如果是服务，暴露 MCP，不让 Worker 直连。
-5. 角色增加 `quant-verifier`、`risk-reviewer`。
+设计已落盘，实施拆成 7 个 issue，按依赖顺序推进：
+
+- 设计：[ADR-0003 一个应用、多个代码仓](docs/adr/0003-multi-repo-app-model.md)、
+  [TradingAgents 接入规划](docs/planning/tradingagents-onboarding.md)
+- issue：[#30](https://github.com/zhangguanglai/agent-platform/issues/30)（设计，本 PR）→
+  [#31 render](https://github.com/zhangguanglai/agent-platform/issues/31) →
+  [#32 repo_sync](https://github.com/zhangguanglai/agent-platform/issues/32) →
+  [#34 intake](https://github.com/zhangguanglai/agent-platform/issues/34) →
+  [#33 repo_bridge](https://github.com/zhangguanglai/agent-platform/issues/33) →
+  [#35 profile](https://github.com/zhangguanglai/agent-platform/issues/35) →
+  [#36 S-002](https://github.com/zhangguanglai/agent-platform/issues/36)
+
+要点（详见上述文档）：
+
+1. 一个应用仍是一个 Team / Consumer / Space / 一组 Worker；仓用 `spec.repos[]` 描述，`spec.repo` 保留为单仓别名。
+2. 一个任务只改一个仓；跨仓改动拆任务用 `dependsOn`，不做跨仓原子提交。
+3. TA 的 guardrails 与 chip-deep **语义相反**（TA 的产出就是研究结论），必须单独一个技能。
+4. 接入前置：TA 工作树收拾干净；`.venv`（269 MB）与 `data/` 必须排除同步。
 
 ### P4：task-0003 收口 —— 🟡 rebase + push 已完成，仅剩 PR
 
