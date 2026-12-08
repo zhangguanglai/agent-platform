@@ -53,8 +53,60 @@ Issue → ai/** 分支 → 改动 + 门禁 → Commit → PR（Closes #N）→ C
 2. **不要凭空造标签**：GitHub 在创建 issue 时会给不存在的标签自动建一个（`agent:task` 就是这么来的），先看仓库已有标签再选。
 3. 冒号标签由 `scripts/intake.py` 读取，改语义要同步改脚本里的 `READY_LABEL` / `HOLD_LABEL` / `DONE_LABEL` / `LOCAL_LABEL` 常量。
 
+## 业务仓通道（backlog 之后）
+
+业务仓（chip-deep / tradingagents）的变更在「七步」之外还多一段：需求不进仓库，先进 `intake.py` 的 backlog，再由 Manager 派给对应小队。下面是完整链路、每一步的责任人，以及目前**仍然只能人工**的三处。
+
+### 链路
+
+```text
+issue(agent:ready)
+  → intake --pull --apply   → tasks/backlog/<app>/backlog.json + spec.md
+  → Manager 建主任务（标题带 #N）→ Leader 拆 DAG → Worker 执行
+  → repo_bridge 出 PR（ai/**）→ CI → 人合并
+  → intake --pull --status 回填 backlog → 人打 agent:done
+```
+
+### 七步与责任人
+
+| 步 | 做什么 | 命令 / 位置 | 谁 | 产物 |
+|:--|:--|:--|:--|:--|
+| 1 | 受理需求 | GitHub Issue（`agent:ready` + `repo:<id>`） | 人 | issue `#N` |
+| 2 | 登记 backlog | `python scripts/intake.py --pull --apply` | 人（脚本执行） | `tasks/backlog/<app>/backlog.json`、`spec.md` |
+| 3 | 派发给 Manager | 同上命令内的 `request_message()` | 自动 | Manager 房间消息 |
+| 4 | 建主任务、拆 DAG | Manager + Leader 会话 | Agent | 主任务 + DAG |
+| 5 | 执行 | Worker（`exec-*`） | Agent | 产物、`agt task files list` |
+| 6 | 出 PR | `python scripts/repo_bridge.py --exec <exec-id> --pr` | 人（脚本执行） | 业务仓 PR（`ai/**`） |
+| 7 | 合并、回填 | GitHub 合并 + `intake.py --pull --status` | 人 | backlog `done`、HANDOFF §6.1 |
+
+### 状态映射
+
+| 平台任务状态 | backlog 状态 | 含义 |
+|:--|:--|:--|
+| `planned` | `dispatched` | 已派给 Manager，等待建任务 |
+| `in_progress` | `in_progress` | 有节点在执行 |
+| `completed` | `done` | 全部节点完成 |
+| `cancelled` / `canceled` | `dropped` | 人工取消 |
+| `failed` / `rejected` / `blocked` | `blocked` | 失败或阻塞，等人工判断 |
+
+### 三处仍只能人工
+
+1. **PR 回链 issue**：`repo_bridge` 开 PR 时不写 `Closes #N`，合并后 issue 不会自动关；要么合并时手工关联，要么后续在 `repo_bridge` 里补。
+2. **`agent:done` 谁打**：目前靠人。`intake --pull --status` 只对齐 backlog 的 status，不会打标签。
+3. **task_id 回填**：`link_tasks()` 靠**主任务标题里的 `#N`** 建立关联；Manager 起名不带编号时只能 `--link 47=task-xxx` 手工补。
+
+### 证据看哪里
+
+| 阶段 | 证据 |
+|:--|:--|
+| backlog 登记 | `tasks/backlog/<app>/backlog.json` |
+| 任务执行 | `evals/results/*.json`、任务房间消息、`agt task files list` |
+| PR 与 CI | PR 检查结果、`evals/results/S-00x-*.json` |
+| 回填 | `backlog.json` 的 `status` 字段 + HANDOFF §6.1 |
+
 ## 已用这套流程的变更（回溯）
 
 | Issue | PR | 内容 |
 |:--|:--|:--|
 | #47 | #46 | 两个应用各自的 Langfuse 项目（Collector 分流） |
+| #48 | 本 PR | 补「业务仓通道（backlog 之后）」一节 |
