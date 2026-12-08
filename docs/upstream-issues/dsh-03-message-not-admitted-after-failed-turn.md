@@ -64,6 +64,21 @@ An ordinary task-handoff message poisons the leader session: `Message is not adm
 - 旁证：同一 squad 的另一个 worker 在同一窗口内也有过 `inference.failed` +
   `turn.failed`，但它的主任务仍在推进 —— 说明触发条件与“该 worker 会话内的 pending/native 操作”相关。
 
+## 第二次复现（同一模式，另一个 Leader）
+
+- 时间 `2026-12-08T09:12Z`，对象 `chipdeep-lead`（与上一次的 `tradingagents-lead` 不同团队、不同 worker，镜像同为 `v1.2.9-p20`）。
+- 序列完全一致：
+
+```text
+09:12:08  tool.begin   glob
+09:12:11  tool.end     failed  Error: unknown tool "glob"  (UNKNOWN_TOOL)
+09:12:11  turn.failed  Error: Message is not admitted for normal inference or tools
+```
+
+- 房间 `!cOvkMewacwNq1LJ78B:matrix-local.agentteams.io:18080`，事件 `$i2Gy…` 之外对应 `recovery:c9a6f71dbf188fd8ca4d03187769ea904e6f884810fa0c9cd1885570711b65e9`。
+- 这次**没有重启容器、没有升级镜像**，只是一轮普通 handoff 加一次工具名解析失败——进一步确认触发器是「回合内出现失败的/未知的工具调用」，而不是容器生命周期事件。
+- 两个 Leader 在同一小时内各自命中一次，说明该路径不是偶发竞态；只要模型尝试调用运行时不存在的工具（`glob` 在 `deepseek-flash` 的 Leader 工具集里没有），会话就会进入不可准入状态。
+
 ## 影响
 
 - **静默丢任务**：intake 派发看起来成功（Manager 回执正常），但任务永远不开始，没有任何告警；
@@ -75,3 +90,28 @@ An ordinary task-handoff message poisons the leader session: `Message is not adm
 2. 对已经挂住的主任务，以 Leader 身份 `agt task plan` 代发 DAG；
 3. `scripts/dispatch_watch.py` 检测 `planned + 无 room + 无子节点` 的卡单并尝试唤醒；
 4. 轮询脚本对已派发 issue 加 `--skip-dispatched`，防止重复登记（本次实测：同一 issue 被重复登记成两个主任务）。
+
+
+## 第三个触发条件：工具返回业务错误也会中毒（2026-12-08T10:14Z，chipdeep-lead）
+
+同一天在 chipdeep-lead 上又拿到一条不同入口的完整序列：没有 unknown tool，而是 gt task plan 返回业务错误。
+
+`	ext
+10:12:41 chipdeep-lead  inference.begin   recovery:16311d3e…
+10:14:44 chipdeep-lead  tool.end failed   Error: task plan does not match the admitted handoff
+10:15:23 chipdeep-lead  tool.end failed   Error: Message is not admitted for normal inference or tools
+10:15:24 chipdeep-lead  turn.failed       Message is not admitted for normal inference or tools
+10:15:26 chipdeep-lead  matrix.poisoned_abandon_failed  {"message": "backfill or verify the room's missing history before new inference"}
+`
+
+触发条件比第一次更宽：**任何一次工具返回非成功结果**（不只是解析不到的工具名）都会让该轮后续工具全部不可准入。
+本次的直接原因是控制器把**已被取消任务**的 recovery 事件重放进 Leader 房间，Leader 用旧的 handoff 去 	ask plan 必然不匹配。
+
+## 复现后的处置结论（供上游参考）
+
+- 清 
+untime/matrix/state.json 的 pending **无效**：恢复事件由控制器重放，下一次轮询又会填回来。
+- 改 
+ooms.<roomId>.through 游标 **无效**：准入判断在服务端执行记录（message_current → _message_owned），与消费游标无关。
+- 走 bridge 自带的放弃路径（matrix.message_cancel）被服务端拒绝：ackfill or verify the room's missing history before new inference。
+- 结论：一旦命中，该房间的会话没有自愈路径；当前唯一可用的恢复手段是**上游修复**（工具错误不得污染后续轮次；取消任务的 recovery 不得重放）。
