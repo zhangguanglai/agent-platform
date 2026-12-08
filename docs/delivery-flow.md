@@ -33,6 +33,26 @@ Issue → ai/** 分支 → 改动 + 门禁 → Commit → PR（Closes #N）→ C
 - 出现上游缺陷时按 `docs/adr/0002-upstream-defect-handling.md` 分级，
   默认停在 L1 配置绕行。
 
+## 标签约定
+
+两种标签不要混用：`agent-task`（连字符）是**平台仓任务**标记，`agent:*`（冒号）是 **intake 自动化**读取的语义标签。
+
+| 标签 | 含义 | 谁打 | 影响 |
+|:--|:--|:--|:--|
+| `agent-task` | 平台仓变更，由 Agent 研发小队承接 | 人，开 issue 时 | 无（仅分类） |
+| `agent:local` | 宿主侧执行，只登记 backlog，不派发给平台 | 人 | `intake --pull` 跳过派发 |
+| `agent:ready` | 业务仓需求已受理，可以派发 | 人（生产队列的闸门） | `intake --pull --apply` 会建 backlog 并发给 Manager |
+| `agent:hold` | 暂停，优先级高于 `ready` | 人 | 抑制派发 |
+| `agent:done` | 已完成 | 合并/回填时 | `intake` 把 backlog 置 `done` |
+| `repo:<id>` | 业务仓路由（见 ADR-0003） | 人 | `intake` 按仓解析 app |
+| `bug` / `enhancement` / `documentation` | 类型 | 人 | 无（仅分类） |
+
+三条硬规则：
+
+1. **平台仓的 issue 永远不打 `agent:ready`**——那会把它当成业务需求派给 Manager。
+2. **不要凭空造标签**：GitHub 在创建 issue 时会给不存在的标签自动建一个（`agent:task` 就是这么来的），先看仓库已有标签再选。
+3. 冒号标签由 `scripts/intake.py` 读取，改语义要同步改脚本里的 `READY_LABEL` / `HOLD_LABEL` / `DONE_LABEL` / `LOCAL_LABEL` 常量。
+
 ## 已用这套流程的变更（回溯）
 
 | Issue | PR | 内容 |
