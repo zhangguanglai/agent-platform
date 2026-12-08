@@ -833,6 +833,8 @@ python scripts/smoke.py
       `tradingagents-code-reviewer`，两个项目互不串。
     - 限制：Dashboard「追踪」页只查 `projectId=chipdeep`，trading-agents 的 trace 要在 Langfuse UI
       切项目看。文档见 `observability/tracing/README.md`「两个应用、两个 Langfuse 项目」。
+    - 闭环：Issue #47（`tasks/requests/PLAT-0004-langfuse-dual-project.md`）→ PR #46（`Closes #47`）；
+      流程本身见 `docs/delivery-flow.md`。
 
 以上第 7–33 条的处置原则见 `docs/adr/0002-upstream-defect-handling.md`：默认停在 L1（配置绕行），
 L2（补丁）只给 `prepare-skills` 竞态与「跳过分支加一行 trace」留了口子。上游 issue 草稿现有 5 份

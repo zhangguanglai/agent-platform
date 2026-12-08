@@ -43,6 +43,8 @@ AgentPlatform（配置面）
 
 见 `HANDOFF.md`。先读它，再开始工作。需要全局视角时读 `docs/architecture.md`（一条任务从上到下的完整路径与已知断点）。
 
+变更走 `docs/delivery-flow.md` 的标准闭环：Issue → `ai/**` 分支 → 门禁 → PR（`Closes #N`）→ CI 绿 → 人工合并 → 回填 HANDOFF。
+
 ## 验证
 
 ```powershell
