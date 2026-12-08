@@ -90,28 +90,3 @@ An ordinary task-handoff message poisons the leader session: `Message is not adm
 2. 对已经挂住的主任务，以 Leader 身份 `agt task plan` 代发 DAG；
 3. `scripts/dispatch_watch.py` 检测 `planned + 无 room + 无子节点` 的卡单并尝试唤醒；
 4. 轮询脚本对已派发 issue 加 `--skip-dispatched`，防止重复登记（本次实测：同一 issue 被重复登记成两个主任务）。
-
-
-## 第三个触发条件：工具返回业务错误也会中毒（2026-12-08T10:14Z，chipdeep-lead）
-
-同一天在 chipdeep-lead 上又拿到一条不同入口的完整序列：没有 unknown tool，而是 gt task plan 返回业务错误。
-
-`	ext
-10:12:41 chipdeep-lead  inference.begin   recovery:16311d3e…
-10:14:44 chipdeep-lead  tool.end failed   Error: task plan does not match the admitted handoff
-10:15:23 chipdeep-lead  tool.end failed   Error: Message is not admitted for normal inference or tools
-10:15:24 chipdeep-lead  turn.failed       Message is not admitted for normal inference or tools
-10:15:26 chipdeep-lead  matrix.poisoned_abandon_failed  {"message": "backfill or verify the room's missing history before new inference"}
-`
-
-触发条件比第一次更宽：**任何一次工具返回非成功结果**（不只是解析不到的工具名）都会让该轮后续工具全部不可准入。
-本次的直接原因是控制器把**已被取消任务**的 recovery 事件重放进 Leader 房间，Leader 用旧的 handoff 去 	ask plan 必然不匹配。
-
-## 复现后的处置结论（供上游参考）
-
-- 清 
-untime/matrix/state.json 的 pending **无效**：恢复事件由控制器重放，下一次轮询又会填回来。
-- 改 
-ooms.<roomId>.through 游标 **无效**：准入判断在服务端执行记录（message_current → _message_owned），与消费游标无关。
-- 走 bridge 自带的放弃路径（matrix.message_cancel）被服务端拒绝：ackfill or verify the room's missing history before new inference。
-- 结论：一旦命中，该房间的会话没有自愈路径；当前唯一可用的恢复手段是**上游修复**（工具错误不得污染后续轮次；取消任务的 recovery 不得重放）。

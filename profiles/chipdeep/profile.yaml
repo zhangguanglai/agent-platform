@@ -66,6 +66,9 @@ spec:
          走 `agt worker sleep --name <worker>` → `agt worker wake --name <worker>` 重建会话；
          **不要重发原消息**，会再次命中同一条毒消息。
       5. 不要用 `docker start/restart` 拉起 Worker（会进入 401 重试死循环），必须走 `agt worker wake`。
+      6. 你只有任务/助手类工具（`task`、`assistant`、`agt` 等）。**不要调用 `glob`/`grep`/`read`/`bash`
+         等文件系统工具**——Leader 运行时没有它们，一次 `unknown tool` 会让会话被
+         `Message is not admitted` 粘住、任务静默停摆。要看文件就让 Worker 看，要事实就让 Worker 交证据。
     worker: |
       【平台运行约束 · 证据与提交】（配置面注入，勿删）
       1. 提交 result 时必须写明本次执行的 execution id（`agt task get` 里的 `executions[].id`）：
