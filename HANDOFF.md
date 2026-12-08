@@ -1201,3 +1201,7 @@ D:\MyWorkspace\Agent-Harness-Learning\plans\
 ```
 39. **intake 自动化上线 + 一次重复登记事故**（2026-12-08）。计划任务 `AgentPlatform intake poll` 注册成功（每 10 分钟，`logs/intake/*.log`）。首次实跑派发 chip-deep#10/#12 各 1 个任务；**trading_agents#35 被重复登记**——原因是我在 rebase 时用 `git stash -u` 把 `tasks/backlog/` 运行时状态一起收走了，dedupe 记录丢失，`--skip-dispatched` 无从判断。重复任务 `task-9af439590970a7f99f31f07b62a487e0` 已取消，`#35` 仍由 `task-45e51d8ab65a77eabb9d56d4f3259924` 承接。教训：**backlog store 是运行时状态，不能进 stash**；已把 `[Console]::OutputEncoding` 写进 poll 脚本修日志乱码。另新增 `docs/upstream-issues/dsh-03-message-not-admitted-after-failed-turn.md`（一次失败 turn 之后会话永久不可用）。`git stash` 里仍留着旧的 dry-run 产物，不要随手 pop。
 
+40. **Leader 会话被「not admitted」粘住（两处触发面，已向上游登记）**（2026-12-08）。chipdeep-lead 先在 09:12Z 因 unknown tool glob 触发，重建容器后仍在 10:15Z 因 	ask plan does not match the admitted handoff 再次触发；两次都以 Message is not admitted for normal inference or tools 收尾并伴随 matrix.poisoned_abandon_failed。已确认的三个事实：清 
+untime/matrix/state.json 的 pending 无效（控制器重放 recovery）；改 
+ooms.<id>.through 游标无效（准入在服务端执行记录）；bridge 的 message_cancel 被服务端以「backfill or verify the room's missing history」拒绝。因此 chip-deep#10/#12 的主任务两次取消（	ask-b8cfd453、	ask-a2b4ec03、	ask-c93fcf75），#35 的 impl 节点则已 completed（i/task-45e5-langfuse、b0177a、14 个离线测试通过）。预防措施已上线：prompts/leader.md + 两个 profile 的 
+unConstraints.leader 禁止 Leader 调用文件系统工具（PR #54），但这是**降低触发概率**，不是修复。
