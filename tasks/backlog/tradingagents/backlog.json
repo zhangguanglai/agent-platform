@@ -1,0 +1,26 @@
+{
+  "app": "tradingagents",
+  "updated_at": "2026-12-08T09:14:04+00:00",
+  "items": {
+    "zhangguanglai/trading_agents#35": {
+      "key": "zhangguanglai/trading_agents#35",
+      "number": 35,
+      "title": "[P1] 接入 Langfuse 观测：节点级 Trace、成本归因与日志双向关联（API Key 已具备）",
+      "url": "https://github.com/zhangguanglai/trading_agents/issues/35",
+      "state": "in_progress",
+      "labels": [
+        "P1",
+        "agent-task",
+        "agent:ready",
+        "observability"
+      ],
+      "local": false,
+      "github_updated_at": "2026-12-08T07:57:41Z",
+      "updated_at": "2026-12-08T09:14:04+00:00",
+      "spec": "tasks/backlog/tradingagents/zhangguanglai-trading-agents-35.md",
+      "dispatched_at": "2026-12-08T09:10:54+00:00",
+      "task_id": "task-45e51d8ab65a77eabb9d56d4f3259924",
+      "note": "手工关联：任务已存在，未重复派发"
+    }
+  }
+}

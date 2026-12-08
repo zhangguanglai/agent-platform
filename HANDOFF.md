@@ -1199,3 +1199,5 @@ D:\MyWorkspace\Agent-Harness-Learning\plans\
   AgentTeams-研发团队实施方案.md
   agentteams-dev-team.yaml
 ```
+39. **intake 自动化上线 + 一次重复登记事故**（2026-12-08）。计划任务 `AgentPlatform intake poll` 注册成功（每 10 分钟，`logs/intake/*.log`）。首次实跑派发 chip-deep#10/#12 各 1 个任务；**trading_agents#35 被重复登记**——原因是我在 rebase 时用 `git stash -u` 把 `tasks/backlog/` 运行时状态一起收走了，dedupe 记录丢失，`--skip-dispatched` 无从判断。重复任务 `task-9af439590970a7f99f31f07b62a487e0` 已取消，`#35` 仍由 `task-45e51d8ab65a77eabb9d56d4f3259924` 承接。教训：**backlog store 是运行时状态，不能进 stash**；已把 `[Console]::OutputEncoding` 写进 poll 脚本修日志乱码。另新增 `docs/upstream-issues/dsh-03-message-not-admitted-after-failed-turn.md`（一次失败 turn 之后会话永久不可用）。`git stash` 里仍留着旧的 dry-run 产物，不要随手 pop。
+

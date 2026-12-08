@@ -18,6 +18,9 @@
 param([switch]$DryRun)
 
 $ErrorActionPreference = "Stop"
+# 子进程输出是 UTF-8；不设这个会把中文标题按 GBK 解码成乱码写进日志
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$OutputEncoding = [System.Text.Encoding]::UTF8
 $env:PYTHONIOENCODING = "utf-8"
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root

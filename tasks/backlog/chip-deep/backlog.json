@@ -1,6 +1,6 @@
 {
   "app": "chip-deep",
-  "updated_at": "2026-12-06T04:19:30+00:00",
+  "updated_at": "2026-12-08T08:54:49+00:00",
   "items": {
     "zhangguanglai/chip-deep#6": {
       "key": "zhangguanglai/chip-deep#6",
@@ -35,6 +35,81 @@
       "state": "done",
       "note": "手工关联：任务已存在，未重复派发",
       "notified_at": "2026-12-06T04:19:30+00:00"
+    },
+    "zhangguanglai/chip-deep#10": {
+      "key": "zhangguanglai/chip-deep#10",
+      "number": 10,
+      "title": "[AgentTask] TASK-0010 报告层回归：修复 wac=0 崩溃并清理不可达分支",
+      "url": "https://github.com/zhangguanglai/chip-deep/issues/10",
+      "state": "queued",
+      "labels": [
+        "agent-task",
+        "agent:ready"
+      ],
+      "local": false,
+      "github_updated_at": "2026-12-06T03:37:28Z",
+      "updated_at": "2026-12-06T03:37:28Z",
+      "spec": "tasks/backlog/chip-deep/zhangguanglai-chip-deep-10.md"
+    },
+    "zhangguanglai/chip-deep#12": {
+      "key": "zhangguanglai/chip-deep#12",
+      "number": 12,
+      "title": "[AgentTask] TASK-0005 部署脚本幂等、互斥与可验证回滚",
+      "url": "https://github.com/zhangguanglai/chip-deep/issues/12",
+      "state": "queued",
+      "labels": [
+        "agent-task",
+        "agent:ready"
+      ],
+      "local": false,
+      "github_updated_at": "2026-12-06T03:36:47Z",
+      "updated_at": "2026-12-06T03:36:47Z",
+      "spec": "tasks/backlog/chip-deep/zhangguanglai-chip-deep-12.md"
+    },
+    "zhangguanglai/chip-deep#11": {
+      "key": "zhangguanglai/chip-deep#11",
+      "number": 11,
+      "title": "[AgentTask] TASK-0007 数据质量门禁接线：修正 cron 路径并输出 JSON",
+      "url": "https://github.com/zhangguanglai/chip-deep/issues/11",
+      "state": "queued",
+      "labels": [
+        "agent-task",
+        "agent:ready"
+      ],
+      "local": false,
+      "github_updated_at": "2026-12-06T03:36:46Z",
+      "updated_at": "2026-12-06T03:36:46Z",
+      "spec": "tasks/backlog/chip-deep/zhangguanglai-chip-deep-11.md"
+    },
+    "zhangguanglai/chip-deep#9": {
+      "key": "zhangguanglai/chip-deep#9",
+      "number": 9,
+      "title": "[AgentTask] TASK-0009 运行摘要与失败归因：机器可读 manifest 替代正则",
+      "url": "https://github.com/zhangguanglai/chip-deep/issues/9",
+      "state": "queued",
+      "labels": [
+        "agent-task",
+        "agent:ready"
+      ],
+      "local": false,
+      "github_updated_at": "2026-12-06T03:36:44Z",
+      "updated_at": "2026-12-06T03:36:44Z",
+      "spec": "tasks/backlog/chip-deep/zhangguanglai-chip-deep-9.md"
+    },
+    "zhangguanglai/chip-deep#8": {
+      "key": "zhangguanglai/chip-deep#8",
+      "number": 8,
+      "title": "[AgentTask] TASK-0008 数据时效哨兵：日历/信号/标签/备份四类健康检查",
+      "url": "https://github.com/zhangguanglai/chip-deep/issues/8",
+      "state": "queued",
+      "labels": [
+        "agent-task",
+        "agent:ready"
+      ],
+      "local": false,
+      "github_updated_at": "2026-12-06T03:36:42Z",
+      "updated_at": "2026-12-06T03:36:42Z",
+      "spec": "tasks/backlog/chip-deep/zhangguanglai-chip-deep-8.md"
     }
   }
 }
