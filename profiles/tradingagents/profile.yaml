@@ -87,14 +87,17 @@ spec:
          走 `agt worker sleep --name <worker>` → `agt worker wake --name <worker>` 重建会话；
          **不要重发原消息**，会再次命中同一条毒消息。
       5. 不要用 `docker start/restart` 拉起 Worker（会进入 401 重试死循环），必须走 `agt worker wake`。
+      6. 你只有任务/助手类工具（`task`、`assistant`、`agt` 等）。**不要调用 `glob`/`grep`/`read`/`bash`
+         等文件系统工具**——Leader 运行时没有它们，一次 `unknown tool` 会让会话被
+         `Message is not admitted` 粘住、任务静默停摆。要看文件就让 Worker 看，要事实就让 Worker 交证据。
 
       【应用运行约束 · 分层拆解】（配置面注入，勿删）
-      6. 节点按三层拆：backend（`api/**`、`scheduler/**`、`migrations/**`）、
+      7. 节点按三层拆：backend（`api/**`、`scheduler/**`、`migrations/**`）、
          research（`tradingagents/**`）、frontend（`frontend/src/**`）。
          一个节点只改一层；跨层改动拆成多个节点用 dependsOn 串联，禁止同一节点同时改前后端。
-      7. 验收口径：后端节点必须附 `ruff check` 与相关 `pytest`；前端节点必须附
+      8. 验收口径：后端节点必须附 `ruff check` 与相关 `pytest`；前端节点必须附
          `npm run lint` 与 `npx tsc --noEmit`；研究节点必须附数据源、日期、参数与离线 fixture 说明。
-      8. 依赖现状是「先 B 后 A」：TA 的 Python 依赖与前端依赖还没进 Worker 镜像。
+      9. 依赖现状是「先 B 后 A」：TA 的 Python 依赖与前端依赖还没进 Worker 镜像。
          容器内跑不了门禁时，把 diff 交回宿主用 `scripts/repo_bridge.py` 验证，
          不允许把「无法验证」写成「通过」。
     worker: |
