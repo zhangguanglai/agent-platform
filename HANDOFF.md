@@ -819,6 +819,23 @@ python scripts/smoke.py
       让 execution 进终态；`scripts/rotate_worker_tokens.py` 已跳过有 `in_progress` 任务的团队。
     - 详见 `runbooks/incident.md` §12。
 
+37. **两个应用、两个 Langfuse 项目：Collector 按 Worker 名分流（2026-12-08 实测）**
+    - 背景：Controller 的 observability config 是全局单例（`projectId=chipdeep`），两个小队的 trace
+      原本全落 `chip-deep` 项目，只能靠 tag 区分。
+    - 做法：`observability/tracing/docker-compose.yml` 增加 `otel-collector`（contrib 0.131.0，
+      别名 `agentteams-otel-collector:4318`），`otel-config.yaml` 用 `routing` connector 按
+      `service.name` 分流：`^agentteams-worker-tradingagents-.*` → `trading-agents` 项目，其余 →
+      `chip-deep`；两个项目的 Basic Auth 从 `.env` 的 `LANGFUSE_AUTH_*` 注入（不提交）。
+    - 生效：Controller `collectorEndpoint` 改为 `http://agentteams-otel-collector:4318` → `apply`
+      全部 11 个 Worker → `agt worker sleep` + `wake`（不必重建容器，env 会刷新）。
+    - 实测：`chat_probe` 两个 Lead 各发一条，`chip-deep` 项目出现 `chipdeep-lead / turn`
+      （`07:17:24Z`），`trading-agents` 项目出现 `tradingagents-lead / turn`（`07:17:34Z`）与
+      `tradingagents-code-reviewer`，两个项目互不串。
+    - 限制：Dashboard「追踪」页只查 `projectId=chipdeep`，trading-agents 的 trace 要在 Langfuse UI
+      切项目看。文档见 `observability/tracing/README.md`「两个应用、两个 Langfuse 项目」。
+    - 闭环：Issue #47（`tasks/requests/PLAT-0004-langfuse-dual-project.md`）→ PR #46（`Closes #47`）；
+      流程本身见 `docs/delivery-flow.md`。
+
 以上第 7–33 条的处置原则见 `docs/adr/0002-upstream-defect-handling.md`：默认停在 L1（配置绕行），
 L2（补丁）只给 `prepare-skills` 竞态与「跳过分支加一行 trace」留了口子。上游 issue 草稿现有 5 份
 （新增 `agentteams-03-ingested-inputs-never-dispatched.md`），均**尚未提交**，在 `docs/upstream-issues/`

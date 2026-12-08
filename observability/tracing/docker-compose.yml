@@ -110,6 +110,25 @@ services:
       MINIO_PASSWORD: ${MINIO_PASSWORD}
     restart: "no"
 
+  # OTLP 入口：按 worker 名把 trace 分流到两个 Langfuse 项目（chip-deep / trading-agents）。
+  # Controller 的 observability config 只需要指向这里，见 otel-config.yaml。
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.131.0
+    command: ["--config=/etc/otel/config.yaml"]
+    networks:
+      default:
+        aliases: [agentteams-otel-collector]
+    volumes:
+      - ./otel-config.yaml:/etc/otel/config.yaml:ro
+    environment:
+      LANGFUSE_AUTH_CHIPDEEP: ${LANGFUSE_AUTH_CHIPDEEP:?set LANGFUSE_AUTH_CHIPDEEP in .env}
+      LANGFUSE_AUTH_TRADINGAGENTS: ${LANGFUSE_AUTH_TRADINGAGENTS:?set LANGFUSE_AUTH_TRADINGAGENTS in .env}
+    depends_on:
+      - langfuse-web
+    ports:
+      - "127.0.0.1:4318:4318"
+    restart: unless-stopped
+
   langfuse-web:
     image: langfuse/langfuse:4
     networks:

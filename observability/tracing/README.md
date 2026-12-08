@@ -50,6 +50,7 @@ cd /app/packages/shared && migrate \
 |:--|:--|:--|
 | `langfuse-web` | Langfuse UI + 查询 API + OTLP 入口 | 容器内 `http://agentteams-langfuse-web:3000`；浏览器 `http://127.0.0.1:3030` |
 | `langfuse-worker` | 异步写入 ClickHouse / S3 | 仅容器网络 |
+| `otel-collector` | OTLP 入口，按 Worker 名分流到两个 Langfuse 项目 | 容器内 `http://agentteams-otel-collector:4318`；宿主 `127.0.0.1:4318`（调试） |
 | `postgres` / `clickhouse` / `redis` / `minio` | 元数据、trace、队列、blob 存储 | 仅容器网络（minio 控制台 `127.0.0.1:9101`） |
 
 全部服务接在平台网络 `agentteams-net` 上，Worker 用服务名即可访问。
@@ -164,6 +165,49 @@ docker exec -i agentteams-controller agt tracing list --team chipdeep-squad --li
 | v4 起来了但 `events_full` 恒为 0 | 写入没带 `x-langfuse-ingestion-version: 4` | 在 Collector Headers 里加上该头并重新 apply |
 | `background_migrations` 里 5 个 `v4_step_*` 一直未完成 | 历史回填被关（`LANGFUSE_BACKGROUND_MIGRATION_V4_ENABLE_HISTORIC_BACKFILL=false`） | 属预期；要回填再打开并预留 3× 磁盘 |
 
+## 两个应用、两个 Langfuse 项目（Collector 分流）
+
+平台有两个小队（chipdeep / tradingagents），但 Controller 的 observability 配置是**全局单例**：
+一份 Key 只能落进一个项目（`projectId=chipdeep`）。为了让两个应用各自有独立项目、又能共用同一套
+Worker 配置，链路里加了一层 Collector：
+
+```text
+Worker (OTLP) → agentteams-otel-collector:4318 → 按 service.name 路由 → Langfuse 项目
+```
+
+路由规则见 `otel-config.yaml`：`service.name` 匹配 `^agentteams-worker-tradingagents-.*` 的走
+`trading-agents` 项目，其余（chipdeep 及将来其它应用）走 `chip-deep`。两个项目的凭据从 `.env` 读：
+
+| 变量 | 内容 |
+|:--|:--|
+| `LANGFUSE_AUTH_CHIPDEEP` | `Basic base64(<chip-deep pk>:<chip-deep sk>)` |
+| `LANGFUSE_AUTH_TRADINGAGENTS` | `Basic base64(<trading-agents pk>:<trading-agents sk>)` |
+
+Controller 侧只需把 `collectorEndpoint` 指向 `http://agentteams-otel-collector:4318`。
+`collectorHeaders` 仍会带着 chip-deep 的 Key 下发到 Worker，但 Collector 出站时会按路由覆盖
+`Authorization`，所以不会串项目（已实测）。
+
+**生效方式**：先 `obs_config.py apply`，再 `agt worker sleep` + `agt worker wake`。不需要重建容器——
+实测 sleep/wake 会刷新容器内 `OTEL_*`，`OTEL_EXPORTER_OTLP_ENDPOINT` 变为 Collector 地址。
+
+**验证（2026-12-08 实测）**：
+
+```powershell
+docker ps --filter name=otel-collector                # 1) Collector 在跑
+docker ps --filter name=agentteams-worker --format "{{.Names}}" |
+  ForEach-Object { docker exec $_ env | Select-String '^OTEL_EXPORTER_OTLP_ENDPOINT' }   # 2) 全部指向 Collector
+
+python scripts/chat_probe.py chipdeep-lead "请只回复 pong2" 90                          # 3) 各产生一条 turn
+python scripts/chat_probe.py tradingagents-lead "请只回复 pong2" 90
+```
+
+结果：`chip-deep` 项目出现 `chipdeep-lead / turn`（`07:17:24Z`），`trading-agents` 项目出现
+`tradingagents-lead / turn`（`07:17:34Z`）与 `tradingagents-code-reviewer` 的 turn；两个项目互不串。
+
+**已知限制**：平台 Dashboard 的「追踪」页只用 `projectId`（`chipdeep`）查 Langfuse，
+所以页面只看得到 chip-deep 的 trace；trading-agents 的 trace 需在 Langfuse UI
+（`http://127.0.0.1:3030`）里切换项目查看。要统一展示，得让 Dashboard 支持多项目。
+
 ## 停止与清理
 
 ```powershell
@@ -172,4 +216,3 @@ docker compose --env-file .env down -v     # 连数据一起删
 ```
 
 `.env` 已被 `.gitignore` 忽略；**不要**把任何 Key 写进 compose 或文档。
-`otel-config.yaml` 保留作「以后想加 Collector」的现成配置，当前 compose 不包含该服务。
