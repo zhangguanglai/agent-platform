@@ -33,6 +33,13 @@ Issue → ai/** 分支 → 改动 + 门禁 → Commit → PR（Closes #N）→ C
 - 出现上游缺陷时按 `docs/adr/0002-upstream-defect-handling.md` 分级，
   默认停在 L1 配置绕行。
 
+## 自动化边界（谁不是自动的）
+
+`agent:ready` 只是标记，平台上没有任何进程在轮询它——把标签改成 ready 不会触发任务。
+当前的触发方式是人工执行 `python scripts/intake.py --pull --apply`；
+要变成定时触发，用 `scripts/intake_poll.ps1` + `scripts/dispatch_watch.py`，
+注册方式与已知缺口见 [runbooks/intake-automation.md](../runbooks/intake-automation.md)。
+
 ## 标签约定
 
 两种标签不要混用：`agent-task`（连字符）是**平台仓任务**标记，`agent:*`（冒号）是 **intake 自动化**读取的语义标签。
@@ -109,4 +116,5 @@ issue(agent:ready)
 | Issue | PR | 内容 |
 |:--|:--|:--|
 | #47 | #46 | 两个应用各自的 Langfuse 项目（Collector 分流） |
-| #48 | 本 PR | 补「业务仓通道（backlog 之后）」一节 |
+| #48 | #49 | 补「业务仓通道（backlog 之后）」一节 |
+| #50 | #51 | intake 自动化（poll + watchdog） |

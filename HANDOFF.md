@@ -842,6 +842,8 @@ L2（补丁）只给 `prepare-skills` 竞态与「跳过分支加一行 trace」
 （清单见该目录 README）；提交后要把 issue 链接补回本表第 7–10 条。
 
 
+38. **`agent:ready` 没有触发器**（2026-12-08）。核查结论：`intake.py` 是人工 CLI，`.github/workflows` 只跑门禁，controller 不轮询 GitHub，计划任务里也没有 intake 条目——标签本身不唤醒任何进程。本轮新增 `scripts/intake_poll.ps1`（两仓轮询 + `--skip-dispatched` 防重复派发）、`scripts/dispatch_watch.py`（发现 planned/无 room/无子节点的卡单并唤醒归属 Worker，退出码 3 供告警）、`runbooks/intake-automation.md`（为什么手动、怎么挂 schtasks、已知上游缺口）。
+
 ### 6.2 业务层
 
 1. `chip-deep` 是已冻结的观察工具，**不要**让 Agent 新增因子、改 `base_stars`、改策略结论。
