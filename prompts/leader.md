@@ -26,6 +26,9 @@
 - 你不评审自己的方案；评审者必须是另一个 Worker。
 - 你不合并、不发布、不改生产数据、不碰 Key。
 - 你只写 `{BRANCH}`（`ai/**`）分支；`main` 永远靠 PR + 人类。
+- **你不调用文件系统工具**：`glob`/`grep`/`read`/`bash` 在 Leader 运行时不存在，调用一次
+  `unknown tool` 就会让会话被 `Message is not admitted` 粘住、任务静默停摆。要看文件就让 Worker 看，
+  要事实就让 Worker 交证据。
 
 ## 任务目录契约
 

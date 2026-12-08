@@ -64,6 +64,21 @@ An ordinary task-handoff message poisons the leader session: `Message is not adm
 - 旁证：同一 squad 的另一个 worker 在同一窗口内也有过 `inference.failed` +
   `turn.failed`，但它的主任务仍在推进 —— 说明触发条件与“该 worker 会话内的 pending/native 操作”相关。
 
+## 第二次复现（同一模式，另一个 Leader）
+
+- 时间 `2026-12-08T09:12Z`，对象 `chipdeep-lead`（与上一次的 `tradingagents-lead` 不同团队、不同 worker，镜像同为 `v1.2.9-p20`）。
+- 序列完全一致：
+
+```text
+09:12:08  tool.begin   glob
+09:12:11  tool.end     failed  Error: unknown tool "glob"  (UNKNOWN_TOOL)
+09:12:11  turn.failed  Error: Message is not admitted for normal inference or tools
+```
+
+- 房间 `!cOvkMewacwNq1LJ78B:matrix-local.agentteams.io:18080`，事件 `$i2Gy…` 之外对应 `recovery:c9a6f71dbf188fd8ca4d03187769ea904e6f884810fa0c9cd1885570711b65e9`。
+- 这次**没有重启容器、没有升级镜像**，只是一轮普通 handoff 加一次工具名解析失败——进一步确认触发器是「回合内出现失败的/未知的工具调用」，而不是容器生命周期事件。
+- 两个 Leader 在同一小时内各自命中一次，说明该路径不是偶发竞态；只要模型尝试调用运行时不存在的工具（`glob` 在 `deepseek-flash` 的 Leader 工具集里没有），会话就会进入不可准入状态。
+
 ## 影响
 
 - **静默丢任务**：intake 派发看起来成功（Manager 回执正常），但任务永远不开始，没有任何告警；
