@@ -1,13 +1,17 @@
-# Worker → Collector → Langfuse
+# Worker → Collector → Langfuse（按小队分流到两个 Langfuse 项目）
 #
-# Worker 侧只认识 OTLP/HTTP 入口（4318），出口指向 Langfuse 的 OTLP 接入点。
-# Authorization 头从环境变量注入（LANGFUSE_AUTH = "Basic base64(publicKey:secretKey)"），
-# 避免把密钥写进这个文件。
+# 为什么需要这一层：AgentTeams 的 observability 配置是**全局单例**（一份 config、
+# 一个 Langfuse 项目），而平台要同时服务 chipdeep 与 tradingagents 两个应用。
+# Collector 按资源属性 `service.name`（形如 `agentteams-worker-<worker>`）把同一批
+# OTLP 数据分流到两个 Langfuse 项目的 Key，Controller 侧只认识 Collector 一个入口。
+#
+# 凭据不写进本文件：来自同目录 .env 的两个变量
+#   LANGFUSE_AUTH_CHIPDEEP        = "Basic base64(pk:sk)"   （chip-deep 项目）
+#   LANGFUSE_AUTH_TRADINGAGENTS   = "Basic base64(pk:sk)"   （trading-agents 项目）
 #
 # 校验：
-#   docker compose logs otel-collector | grep -i "traces\|error"
-#   docker compose exec otel-collector wget -qO- http://127.0.0.1:13133/  （如启用 healthcheck）
-
+#   docker compose --env-file .env logs otel-collector | grep -iE "error|traces"
+#   docker compose --env-file .env exec otel-collector wget -qO- http://127.0.0.1:13133/
 receivers:
   otlp:
     protocols:
@@ -21,14 +25,29 @@ processors:
     timeout: 2s
     send_batch_size: 512
 
+connectors:
+  # 按 worker 名分流：service.name = agentteams-worker-tradingagents-* → 交易应用项目，
+  # 其余（chipdeep-*、将来其它应用）落到默认管线。
+  routing:
+    default_pipelines: [traces/chipdeep]
+    table:
+      - context: resource
+        condition: 'attributes["service.name"] != nil and IsMatch(attributes["service.name"], "^agentteams-worker-tradingagents-.*")'
+        pipelines: [traces/tradingagents]
+
 exporters:
-  otlphttp/langfuse:
+  otlphttp/langfuse_chipdeep:
     endpoint: http://langfuse-web:3000/api/public/otel
     headers:
-      Authorization: "${env:LANGFUSE_AUTH}"
+      Authorization: "${env:LANGFUSE_AUTH_CHIPDEEP}"
+      x-langfuse-ingestion-version: "4"
     timeout: 20s
-  debug:
-    verbosity: basic
+  otlphttp/langfuse_tradingagents:
+    endpoint: http://langfuse-web:3000/api/public/otel
+    headers:
+      Authorization: "${env:LANGFUSE_AUTH_TRADINGAGENTS}"
+      x-langfuse-ingestion-version: "4"
+    timeout: 20s
 
 extensions:
   health_check:
@@ -37,7 +56,13 @@ extensions:
 service:
   extensions: [health_check]
   pipelines:
-    traces:
+    traces/in:
       receivers: [otlp]
       processors: [batch]
-      exporters: [otlphttp/langfuse, debug]
+      exporters: [routing]
+    traces/chipdeep:
+      receivers: [routing]
+      exporters: [otlphttp/langfuse_chipdeep]
+    traces/tradingagents:
+      receivers: [routing]
+      exporters: [otlphttp/langfuse_tradingagents]
