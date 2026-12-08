@@ -328,7 +328,8 @@ def request_message(issue: dict, owner: str, name: str, key: str, spec_rel: str)
     )
 
 
-def upsert(store: dict, issue: dict, owner: str, name: str, app: str) -> tuple[str, dict]:
+def upsert(store: dict, issue: dict, owner: str, name: str, app: str,
+           skip_dispatched: bool = False) -> tuple[str, dict]:
     """返回 (动作, item)；动作 ∈ new / refresh / skip。"""
     key = issue_key(owner, name, issue["number"])
     labels = {label["name"] for label in issue.get("labels") or []}
@@ -353,6 +354,9 @@ def upsert(store: dict, issue: dict, owner: str, name: str, app: str) -> tuple[s
 
     if READY_LABEL not in labels:
         return "skip", item or {"key": key}
+
+    if skip_dispatched and item and item.get("state") in ("dispatched", "in_progress", "done"):
+        return "skip", item
 
     if item and item.get("github_updated_at") == incoming_updated and item.get("state") in (
             "queued", "dispatched", "in_progress", "done"):
@@ -489,7 +493,8 @@ def pull(args, token: str, owner: str, name: str) -> int:
     room = args.room or ""
     sent = 0
     for issue in issues:
-        action, item = upsert(store, issue, owner, name, app)
+        action, item = upsert(store, issue, owner, name, app,
+                              skip_dispatched=getattr(args, "skip_dispatched", False))
         key = item.get("key") or issue_key(owner, name, issue["number"])
         if action == "skip":
             item = store["items"].get(key) or item
@@ -727,6 +732,11 @@ def main(argv: list[str] | None = None) -> int:
                         help="issue 所在仓（默认取 profile；配置仓自身用 zhangguanglai/agent-platform）")
     parser.add_argument("--label", default=READY_LABEL, help=f"受理标签（默认 {READY_LABEL}）")
     parser.add_argument("--limit", type=int, default=3, help="一次最多处理多少 issue（默认 3）")
+    parser.add_argument(
+        "--skip-dispatched",
+        action="store_true",
+        help="自动化轮询用：已有 dispatched/in_progress/done 记录的 issue 不再重新派发",
+    )
     parser.add_argument("--room", default="", help="Manager 房间 id（默认从平台查）")
     parser.add_argument("--pull", action="store_true", help="拉取 issue 并更新 backlog（默认 dry-run）")
     parser.add_argument("--apply", action="store_true", help="真的写文件并发送给 Manager")
