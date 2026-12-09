@@ -1213,3 +1213,5 @@ D:\MyWorkspace\Agent-Harness-Learning\plans\
 untime/matrix/state.json 的 pending 无效（控制器重放 recovery）；改 
 ooms.<id>.through 游标无效（准入在服务端执行记录）；bridge 的 message_cancel 被服务端以「backfill or verify the room's missing history」拒绝。因此 chip-deep#10/#12 的主任务两次取消（	ask-b8cfd453、	ask-a2b4ec03、	ask-c93fcf75），#35 的 impl 节点则已 completed（i/task-45e5-langfuse、b0177a、14 个离线测试通过）。预防措施已上线：prompts/leader.md + 两个 profile 的 
 unConstraints.leader 禁止 Leader 调用文件系统工具（PR #54），但这是**降低触发概率**，不是修复。
+
+41. **Worker Matrix 状态复位脚本（会话粘住的可用恢复手段）**（2026-12-09）。把 `matrix/state.json` 的 `consumers`/`rooms`/`pending` 清空（保留元信息）后重启容器，Worker 会注册新 consumer 并补齐房间历史，准入恢复；`chipdeep-lead` 实测探针 60 秒内 `inference.end exit_code 0`，`tradingagents-verifier`/`tradingagents-lead` 亦已复位。工具：`scripts/reset_matrix_state.py`（`--dry-run`/`--apply`，先备份到 `evals/results/recovery/`），流程见 `runbooks/incident.md` §13。注意：复位不重放已消费 handoff，卡住的执行节点仍需 replan 或重建任务。

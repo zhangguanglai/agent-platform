@@ -390,3 +390,37 @@ python scripts/chat_probe.py <name> "probe: reply pong only" 120  # 10 秒内应
 - 必须停时，优先 `agt task cancel` 让 execution 进终态，而不是直接停容器；
 - `scripts/rotate_worker_tokens.py` 已经按这个原则跳过有 `in_progress` 任务的团队（`--force` 才覆盖）；
 - 重放期间发消息只是排队，不要当成 Worker 坏了去反复 sleep/wake——每打断一次，就多一次重放。
+
+
+## 13. 会话被 `not admitted` 粘住：复位 Worker 的 Matrix 状态（2026-12-09）
+
+**症状**（在 `chipdeep-lead`、`tradingagents-verifier`、`tradingagents-lead` 各复现）：
+
+```text
+matrix.failed  {"message": "worker runtime state changed"}
+matrix.poisoned_abandon_failed  {"message": "backfill or verify the room's missing history before new inference"}
+turn.failed  Message is not admitted for normal inference or tools
+```
+
+表现是该 Worker 对新消息、对任务 recovery 全部不再响应；`agt update worker --image` 重建容器也救不回来。
+
+**根因**：`/root/agentteams-fs/agents/<worker>/runtime/matrix/state.json` 里的 `consumers` / `rooms` / `pending`
+绑定在某个 native start（instance_id + process_id）上。容器重建后这份快照仍指向旧 start，
+控制器每次准入都与当前执行记录冲突，于是永久拒绝；而本地快照又让 bridge 无法注册新 consumer。
+
+**复位**（1 分钟，无损）：
+
+```powershell
+python scripts/reset_matrix_state.py --worker <name> --dry-run
+python scripts/reset_matrix_state.py --worker <name> --apply
+```
+
+脚本会先把原快照备份到 `evals/results/recovery/<worker>-state-<utc>.json`，
+只清空 `pending` / `consumers` / `rooms`，保留 `schema_version` / `kind` / `member_prefix` / `active_start`，
+然后重启容器。Worker 会注册新的 native consumer、重新 sync 并补齐房间历史。
+
+**判据**：`docker logs agentteams-worker-<name>` 出现 `runtime.ready` 后，发一条探针消息应看到
+`inference.begin` → `inference.end exit_code 0`（chipdeep-lead 实测 60 秒内完成）。
+
+**注意**：复位只修复「Worker 能再工作」，不会重放已消费的 handoff。若某个执行节点因此卡在
+`in_progress`，仍需 Leader `replan` 该节点或重建任务。
