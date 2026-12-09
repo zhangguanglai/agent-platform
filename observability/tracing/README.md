@@ -153,6 +153,44 @@ docker exec -i agentteams-controller agt tracing list --team chipdeep-squad --li
 `metadata.agentteams.telemetry.coverage="turn,model,tool"`，带 `room:` / `team:` tags、
 `agentteams.event.id` 能对上 Matrix 事件 id。
 
+## 成本（Cost）
+
+Langfuse 的成本是**摄入时**用「模型定义」算出来的，不是查询时算的：
+
+- 模型没登记、或 `matchPattern` 不命中 → usage 照常入库，`totalCost` 恒为 0，Cost Dashboard 全空
+  （2026-12-09 的故障就是它：`deepseek-flash` 从未登记）；
+- 成本不回溯：补登记只对**之后**的数据生效，历史数据要用 `backfill_costs.sql` 回填；
+- 自定义模型是**项目级**的：两个应用两个项目，各登记一份。
+
+登记（幂等；读同目录 `.env` 的全部 `LANGFUSE_AUTH_*`，每个对应一个项目）：
+
+```powershell
+python observability/tracing/ensure_models.py            # 建 deepseek-flash
+python observability/tracing/ensure_models.py --dry-run  # 只看会写什么
+```
+
+价格基准（USD / 1M tokens，2026-12 官方价）：
+
+| usage key | 峰时 | 谷时 |
+|:--|--:|--:|
+| `input`（cache miss） | 0.30 | 0.15 |
+| `input_cached_tokens`（cache hit） | 0.006 | 0.003 |
+| `output` | 1.20 | 0.60 |
+
+脚本登记的是**峰价**，所以看板是上界（2026-12 实测实际花费约为上界的 64%）。Langfuse 不支持
+按时段定价，峰谷只能二选一：要更接近真实就把 `ensure_models.py` 里的价格换成按流量结构折算的
+等效价（代价是流量结构变化后会漂移），或按 `backfill_costs.sql` 的思路做精确回填。
+
+验证：
+
+```powershell
+# 单条 trace 的 totalCost 应 > 0
+curl.exe -s -u "$env:LANGFUSE_PUBLIC_KEY:$env:LANGFUSE_SECRET_KEY" "http://127.0.0.1:3030/api/public/traces?limit=1"
+
+# 库里还有多少 GENERATION 没有成本（unpriced 只应包含没有 usage 的行）
+docker exec agentteams-tracing-clickhouse-1 clickhouse-client -q "SELECT countIf(empty(cost_details)) AS unpriced, count() AS gens, round(toFloat64(sum(total_cost)), 4) AS usd FROM default.observations WHERE type='GENERATION'"
+```
+
 ## 排障
 
 | 症状 | 原因 | 处理 |
@@ -162,6 +200,8 @@ docker exec -i agentteams-controller agt tracing list --team chipdeep-squad --li
 | `POST /api/v1/observability/apply` 409 | 缺 `revision` | 先 GET `/config` 取 `revision` |
 | Worker 无 `OTEL_*` | 配置只对重建后的容器生效 | `sleep`/`wake` 或重新 apply |
 | trace 有了但 Dashboard 页 401 | 需要管理员会话 | 用管理员登录 Dashboard 再看页面 |
+| Cost Dashboard 全 0 / API `totalCost=0` | 模型没登记，摄入时算不出成本 | 跑 `python observability/tracing/ensure_models.py`；只对之后的数据生效 |
+| 新数据有成本、历史仍为 0 | 成本不回溯 | 执行 `observability/tracing/backfill_costs.sql` |
 | v4 起来了但 `events_full` 恒为 0 | 写入没带 `x-langfuse-ingestion-version: 4` | 在 Collector Headers 里加上该头并重新 apply |
 | `background_migrations` 里 5 个 `v4_step_*` 一直未完成 | 历史回填被关（`LANGFUSE_BACKGROUND_MIGRATION_V4_ENABLE_HISTORIC_BACKFILL=false`） | 属预期；要回填再打开并预留 3× 磁盘 |
 
