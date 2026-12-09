@@ -636,8 +636,12 @@ python scripts/smoke.py
       **没给 bucket**；controller 的 embedded MinIO（`127.0.0.1:9000`，bucket `agentteams-storage`）一直正常。
     - 处置：补 env 后**重建**容器（重启不生效）：保留 image/network/`127.0.0.1:13000:3000`/卷/restart 策略，
       `--env-file` 注入 `AGENTTEAMS_FS_BUCKET=agentteams-storage`；验证 `prefix=artifacts/` 返回 200 与文件对象。
-    - 防回归：`scripts/smoke.py` 新增 `dashboard storage` 检查（缺 bucket 或与 controller 不一致直接 FAIL）；
-      操作手册 `runbooks/incident.md` §10。重装 Dashboard 时若沿用旧脚本会复现，根治要上游改 installer。
+    - 防回归（**2026-12-09 复核修正**）：当时写的「smoke.py 新增 `dashboard storage`、runbook §10」
+      实际**没有落库**，main 上两者都不存在，只有运行态容器补了 env。已按标准流程重做：
+      issue **#56** → `ai/dashboard-artifact-bucket` → PR，补 `smoke.py` 的 `dashboard storage` 检查
+      （缺 bucket / 与 controller 不一致直接 FAIL）、`runbooks/incident.md` §10、
+      上游草稿 `docs/upstream-issues/agentteams-05-dashboard-missing-fs-bucket.md`。
+    - 重装 / 重建 Dashboard 必须重放 `AGENTTEAMS_FS_BUCKET`，否则产物页复现为空（installer 缺陷，待上游修）。
 
 26. **S-001 端到端跑通（2026-12-06 19:26）：沙箱播种解掉了第 24 条的最后一公里**
     - 新增 `repo_sync.py --exec <exec-id>`：把仓库解包到**该次执行的工作区**
