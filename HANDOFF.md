@@ -1217,3 +1217,7 @@ ooms.<id>.through 游标无效（准入在服务端执行记录）；bridge 的 
 unConstraints.leader 禁止 Leader 调用文件系统工具（PR #54），但这是**降低触发概率**，不是修复。
 
 43. **Intake 派发的 Matrix 429 修复**（2026-12-09）。`matrix_send` 每次发送都重新登录，Synapse `rc_login` 配额耗尽后 `intake.py --pull --apply` 连续 429；现改为缓存 admin token（30 分钟）并按 `Retry-After` 退避重试，`intake.py` 复用同一实现。据此完成 chip-deep #10/#12 重派：新任务 `task-670b6bb8`、`task-516f8bfc` 均被 Leader 规划成 4 节点 DAG 并开始执行。
+
+43. **Intake 429 修复 + 四条任务只停在 artifact 的收口**（2026-12-09）。`matrix_send` 每次重新登录触发 Synapse `rc_login` 配额，`intake.py --pull --apply` 连续 429；已改为缓存 admin token + 按 `Retry-After` 退避，`intake.py` 复用 `smoke_task.matrix_send`（PR #63）。据此完成 chip-deep #8/#9/#10/#11/#12 派发，四条任务（TASK-0007/0008/0009/0010）全部 `completed` 且节点有 artifact，但**没有任何 PR**——流水线在 artifact 处停止。人工补齐：chip-deep PR **#21**（0008 时效哨兵）、**#22**（0010 报告层回归）、**#23**（0009 run summary）、**#24**（0007 质量门禁），均已合入 `main`。本地验证：0010 `pytest tests` 122 passed；0008 16 passed（2 个失败仅因本机磁盘 88.2% 触发 `disk=warn`）；0007 6 passed。教训：产物形态三种并存（patch / diff / 整文件目录），人工收口必然滞后。
+
+44. **`scripts/task_to_pr.py`：任务 → 业务仓 PR 的收口器**（2026-12-09）。补齐第 43 条暴露的缺口：读任务产物（优先 patch）、在 `.tmp/task-to-pr/<task>/worktree` 建一次性 worktree、按 profile 的 `repo.url/localPath` 推 `ai/<app>-<task8>-<slug>` 分支、经 GitHub API 开 PR（body 带 `Closes #N`）。默认 dry-run，`--apply` 才写远端；拒绝非 completed 任务；patch 不能干净应用即失败。触发方式写进 `runbooks/task-to-pr.md`：① 人工 `--apply`（唯一建 PR 的路径）；② `scripts/task_to_pr_poll.ps1` 计划任务每 30 分钟只读巡检（`logs/task-to-pr/*.log`）；③ `closure_watch`/`watch_task` 终态提示后人工收口，不把 `--apply` 串进监控脚本。`--poll` 用 PR body 的 `Closes #N` 去重，只列「已完成但没有 PR」的任务。
