@@ -410,6 +410,15 @@ def manager_room() -> str:
 
 
 def matrix_send(room: str, text: str) -> None:
+    """Delegate to smoke_task.send: it caches the admin token and backs off on 429."""
+    try:
+        from smoke_task import matrix_send as send_via_admin  # same scripts/ directory
+    except ImportError:  # run from elsewhere: fall back to the inline login below
+        send_via_admin = None
+    if send_via_admin is not None:
+        send_via_admin(room, text)
+        return
+
     env = _docker_env(MANAGER)
     base = "http://127.0.0.1:18080"
     headers = {"Host": env.get("AGENTTEAMS_MATRIX_DOMAIN", "matrix-local.agentteams.io:18080"),

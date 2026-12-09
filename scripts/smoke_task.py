@@ -174,6 +174,39 @@ def manager_env() -> dict[str, str]:
     return env
 
 
+def _token_cache_path() -> "Path":
+    import tempfile
+
+    return Path(tempfile.gettempdir()) / "agentplatform-matrix-admin.json"
+
+
+def _cached_token(user: str) -> str:
+    """Reuse a recent admin token: Synapse rate-limits logins (rc_login), not sends."""
+    import time as _time
+
+    path = _token_cache_path()
+    if not path.exists():
+        return ""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    if data.get("user") != user or _time.time() - float(data.get("ts", 0)) > 1800:
+        return ""
+    return data.get("token") or ""
+
+
+def _cache_token(user: str, token: str) -> None:
+    import time as _time
+
+    try:
+        _token_cache_path().write_text(
+            json.dumps({"user": user, "token": token, "ts": _time.time()}), encoding="utf-8"
+        )
+    except OSError:
+        pass
+
+
 def matrix_send(room: str, text: str) -> None:
     """Send as the human admin through the Mastrix client-server API.
 
@@ -194,24 +227,38 @@ def matrix_send(room: str, text: str) -> None:
 
     base = "http://127.0.0.1:18080"
     headers = {"Host": domain, "Content-Type": "application/json"}
+    token = _cached_token(user)
 
-    body = json.dumps(
-        {"type": "m.login.password", "identifier": {"type": "m.id.user", "user": user}, "password": password}
-    ).encode()
-    req = urllib.request.Request(base + "/_matrix/client/v3/login", data=body, headers=headers, method="POST")
-    with urllib.request.urlopen(req, timeout=20) as resp:  # noqa: S310
-        token = json.loads(resp.read().decode()).get("access_token")
     if not token:
-        raise SystemExit("matrix login returned no access_token")
+        body = json.dumps(
+            {"type": "m.login.password", "identifier": {"type": "m.id.user", "user": user}, "password": password}
+        ).encode()
+        req = urllib.request.Request(base + "/_matrix/client/v3/login", data=body, headers=headers, method="POST")
+        with urllib.request.urlopen(req, timeout=20) as resp:  # noqa: S310
+            token = json.loads(resp.read().decode()).get("access_token")
+        if not token:
+            raise SystemExit("matrix login returned no access_token")
+        _cache_token(user, token)
 
     txn = f"smoke{int(time.time() * 1000)}"
     url = f"{base}/_matrix/client/v3/rooms/{urllib.parse.quote(room, safe='')}/send/m.room.message/{txn}"
     payload = json.dumps({"msgtype": "m.text", "body": text}).encode()
     send_headers = {**headers, "Authorization": f"Bearer {token}"}
-    req2 = urllib.request.Request(url, data=payload, headers=send_headers, method="PUT")
-    with urllib.request.urlopen(req2, timeout=20) as resp2:  # noqa: S310
-        if resp2.status // 100 != 2:
-            raise SystemExit(f"matrix send failed with HTTP {resp2.status}")
+    import urllib.error
+
+    for attempt in range(6):
+        req2 = urllib.request.Request(url, data=payload, headers=send_headers, method="PUT")
+        try:
+            with urllib.request.urlopen(req2, timeout=20) as resp2:  # noqa: S310
+                if resp2.status // 100 != 2:
+                    raise SystemExit(f"matrix send failed with HTTP {resp2.status}")
+            return
+        except urllib.error.HTTPError as exc:
+            if exc.code != 429 or attempt == 5:
+                raise
+            wait = int(exc.headers.get("Retry-After") or 60) + 5
+            print(f"  matrix rate-limited; waiting {wait}s")
+            time.sleep(wait)
 
 
 def known_tasks(team: str) -> set[str]:
