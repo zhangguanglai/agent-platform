@@ -252,10 +252,12 @@ python scripts/smoke.py
 `apply` 必须带 `revision` 否则 409；Worker 要 `sleep`→`wake` 重建才拿到 OTEL 变量。
 
 成本（2026-12-09）：Langfuse 是**摄入时**按模型定义计价，`deepseek-flash` 没登记过 → `totalCost`
-恒 0、Cost Dashboard 全空。已按官方**人民币**价登记峰价（flash 2 / 0.04 / 8，pro 9 / 0.30 / 27
-元每百万 tokens；谷价减半），历史 1788 条 GENERATION 按北京时间分峰谷用 `backfill_costs.sql`
-精确回填 **¥12.95**（全按峰价约 ¥20），`unpriced_with_usage=0`。Langfuse 界面固定用 `$` 渲染，
-但库里数值是元，看板已改名「成本看板（人民币 CNY）」并加说明；脚本见 `observability/tracing/`。
+恒 0、Cost Dashboard 全空。已按官方**美元**价登记峰价（flash 0.30 / 0.006 / 1.20，pro 1.32 / 0.044 /
+3.96 美元每百万 tokens；谷价减半），历史 2218 条 GENERATION（91 条无 usage）按北京时间分峰谷用
+`backfill_costs.sql` 精确回填 **$2.44**，`unpriced_with_usage=0`。数值与 Langfuse 固定渲染的 `$`
+一致，看板已改名「成本看板（USD）」；脚本见 `observability/tracing/`。
+
+> 用户 2026-12-09 决定最终以**美元**监测 token 成本（人民币口径方案已撤销）。
 
 ---
 

@@ -1,16 +1,20 @@
--- 历史成本回填（人民币口径，单位 CNY）
+-- 历史成本回填（美元口径，单位 USD，与 Langfuse UI 的 $ 一致）
 --
 -- 背景：Langfuse 只在摄入时按「模型定义」计价，且不支持按时间段定价；模型没登记的那段历史
--- 成本恒为 0。这里用 DeepSeek 官方价格（https://api-docs.deepseek.com/zh-cn/quick_start/pricing/）
--- 逐行回填：
---   deepseek-flash  输入(缓存未命中) 峰 2 / 谷 1 元/1M；输入(缓存命中) 峰 0.04 / 谷 0.02；
---                   输出 峰 8 / 谷 4 元/1M
---   峰时 = 北京时间周一至周五 09:00-12:00、14:00-18:00（不含法定节假日）
+-- 成本恒为 0。这里用 DeepSeek 官方美元价（https://api-docs.deepseek.com/quick_start/pricing/）
+-- 逐行回填（$ / 1M tokens，峰价）：
+--   deepseek-flash    input 0.30  input_cached_tokens 0.006  output 1.20
+--   deepseek-v4-pro   input 1.32  input_cached_tokens 0.044  output 3.96
+-- 谷价 = 峰价 × 0.5；峰时 = 北京时间周一至周五 09:00-12:00、14:00-18:00（不含法定节假日）。
+-- 逐行按 provided_model_name 选价目、按 start_time 判峰谷，所以人民币历史也要整体重跑一遍。
 --
 -- 幂等：可重复执行，结果覆盖为同一数值；只处理有 usage_details 的 GENERATION。
--- 注意：events_full 的 total_cost 是 cost_details['total'] 的 ALIAS，改 cost_details 即可。
+-- 注意：events_full 的 total_cost 是 cost_details['total'] 的 ALIAS，两处都要写。
 -- 用法：
 --   docker exec -i agentteams-tracing-clickhouse-1 clickhouse-client --multiquery < observability/tracing/backfill_costs.sql
+-- 校验（应为 0 / 约 2 美元）：
+--   SELECT countIf(empty(cost_details) AND notEmpty(usage_details)), round(sum(total_cost),2)
+--   FROM default.observations WHERE type = 'GENERATION';
 
 ALTER TABLE default.observations
 UPDATE
@@ -20,51 +24,61 @@ UPDATE
                 toDayOfWeek(toTimeZone(start_time, 'Asia/Shanghai')) BETWEEN 1 AND 5
                 AND (toHour(toTimeZone(start_time, 'Asia/Shanghai')) BETWEEN 9 AND 11
                      OR toHour(toTimeZone(start_time, 'Asia/Shanghai')) BETWEEN 14 AND 17),
-                0.000002, 0.000001),
+                1, 0.5)
+            * if(provided_model_name LIKE '%pro%', 0.00000132, 0.00000030),
         'input_cached_tokens',
             toFloat64(usage_details['input_cached_tokens']) * if(
                 toDayOfWeek(toTimeZone(start_time, 'Asia/Shanghai')) BETWEEN 1 AND 5
                 AND (toHour(toTimeZone(start_time, 'Asia/Shanghai')) BETWEEN 9 AND 11
                      OR toHour(toTimeZone(start_time, 'Asia/Shanghai')) BETWEEN 14 AND 17),
-                0.00000004, 0.00000002),
+                1, 0.5)
+            * if(provided_model_name LIKE '%pro%', 0.000000044, 0.000000006),
         'output',
             toFloat64(usage_details['output']) * if(
                 toDayOfWeek(toTimeZone(start_time, 'Asia/Shanghai')) BETWEEN 1 AND 5
                 AND (toHour(toTimeZone(start_time, 'Asia/Shanghai')) BETWEEN 9 AND 11
                      OR toHour(toTimeZone(start_time, 'Asia/Shanghai')) BETWEEN 14 AND 17),
-                0.000008, 0.000004),
+                1, 0.5)
+            * if(provided_model_name LIKE '%pro%', 0.00000396, 0.00000120),
         'total',
             toFloat64(usage_details['input']) * if(
                 toDayOfWeek(toTimeZone(start_time, 'Asia/Shanghai')) BETWEEN 1 AND 5
                 AND (toHour(toTimeZone(start_time, 'Asia/Shanghai')) BETWEEN 9 AND 11
                      OR toHour(toTimeZone(start_time, 'Asia/Shanghai')) BETWEEN 14 AND 17),
-                0.000002, 0.000001)
+                1, 0.5)
+            * if(provided_model_name LIKE '%pro%', 0.00000132, 0.00000030)
           + toFloat64(usage_details['input_cached_tokens']) * if(
                 toDayOfWeek(toTimeZone(start_time, 'Asia/Shanghai')) BETWEEN 1 AND 5
                 AND (toHour(toTimeZone(start_time, 'Asia/Shanghai')) BETWEEN 9 AND 11
                      OR toHour(toTimeZone(start_time, 'Asia/Shanghai')) BETWEEN 14 AND 17),
-                0.00000004, 0.00000002)
+                1, 0.5)
+            * if(provided_model_name LIKE '%pro%', 0.000000044, 0.000000006)
           + toFloat64(usage_details['output']) * if(
                 toDayOfWeek(toTimeZone(start_time, 'Asia/Shanghai')) BETWEEN 1 AND 5
                 AND (toHour(toTimeZone(start_time, 'Asia/Shanghai')) BETWEEN 9 AND 11
                      OR toHour(toTimeZone(start_time, 'Asia/Shanghai')) BETWEEN 14 AND 17),
-                0.000008, 0.000004)
+                1, 0.5)
+            * if(provided_model_name LIKE '%pro%', 0.00000396, 0.00000120)
     ),
-    total_cost = toFloat64(usage_details['input']) * if(
-            toDayOfWeek(toTimeZone(start_time, 'Asia/Shanghai')) BETWEEN 1 AND 5
-            AND (toHour(toTimeZone(start_time, 'Asia/Shanghai')) BETWEEN 9 AND 11
-                 OR toHour(toTimeZone(start_time, 'Asia/Shanghai')) BETWEEN 14 AND 17),
-            0.000002, 0.000001)
-      + toFloat64(usage_details['input_cached_tokens']) * if(
-            toDayOfWeek(toTimeZone(start_time, 'Asia/Shanghai')) BETWEEN 1 AND 5
-            AND (toHour(toTimeZone(start_time, 'Asia/Shanghai')) BETWEEN 9 AND 11
-                 OR toHour(toTimeZone(start_time, 'Asia/Shanghai')) BETWEEN 14 AND 17),
-            0.00000004, 0.00000002)
-      + toFloat64(usage_details['output']) * if(
-            toDayOfWeek(toTimeZone(start_time, 'Asia/Shanghai')) BETWEEN 1 AND 5
-            AND (toHour(toTimeZone(start_time, 'Asia/Shanghai')) BETWEEN 9 AND 11
-                 OR toHour(toTimeZone(start_time, 'Asia/Shanghai')) BETWEEN 14 AND 17),
-            0.000008, 0.000004)
+    total_cost =
+            toFloat64(usage_details['input']) * if(
+                toDayOfWeek(toTimeZone(start_time, 'Asia/Shanghai')) BETWEEN 1 AND 5
+                AND (toHour(toTimeZone(start_time, 'Asia/Shanghai')) BETWEEN 9 AND 11
+                     OR toHour(toTimeZone(start_time, 'Asia/Shanghai')) BETWEEN 14 AND 17),
+                1, 0.5)
+            * if(provided_model_name LIKE '%pro%', 0.00000132, 0.00000030)
+          + toFloat64(usage_details['input_cached_tokens']) * if(
+                toDayOfWeek(toTimeZone(start_time, 'Asia/Shanghai')) BETWEEN 1 AND 5
+                AND (toHour(toTimeZone(start_time, 'Asia/Shanghai')) BETWEEN 9 AND 11
+                     OR toHour(toTimeZone(start_time, 'Asia/Shanghai')) BETWEEN 14 AND 17),
+                1, 0.5)
+            * if(provided_model_name LIKE '%pro%', 0.000000044, 0.000000006)
+          + toFloat64(usage_details['output']) * if(
+                toDayOfWeek(toTimeZone(start_time, 'Asia/Shanghai')) BETWEEN 1 AND 5
+                AND (toHour(toTimeZone(start_time, 'Asia/Shanghai')) BETWEEN 9 AND 11
+                     OR toHour(toTimeZone(start_time, 'Asia/Shanghai')) BETWEEN 14 AND 17),
+                1, 0.5)
+            * if(provided_model_name LIKE '%pro%', 0.00000396, 0.00000120)
 WHERE type = 'GENERATION'
   AND notEmpty(usage_details)
 SETTINGS mutations_sync = 2;
@@ -77,41 +91,42 @@ UPDATE
                 toDayOfWeek(toTimeZone(start_time, 'Asia/Shanghai')) BETWEEN 1 AND 5
                 AND (toHour(toTimeZone(start_time, 'Asia/Shanghai')) BETWEEN 9 AND 11
                      OR toHour(toTimeZone(start_time, 'Asia/Shanghai')) BETWEEN 14 AND 17),
-                0.000002, 0.000001),
+                1, 0.5)
+            * if(provided_model_name LIKE '%pro%', 0.00000132, 0.00000030),
         'input_cached_tokens',
             toFloat64(usage_details['input_cached_tokens']) * if(
                 toDayOfWeek(toTimeZone(start_time, 'Asia/Shanghai')) BETWEEN 1 AND 5
                 AND (toHour(toTimeZone(start_time, 'Asia/Shanghai')) BETWEEN 9 AND 11
                      OR toHour(toTimeZone(start_time, 'Asia/Shanghai')) BETWEEN 14 AND 17),
-                0.00000004, 0.00000002),
+                1, 0.5)
+            * if(provided_model_name LIKE '%pro%', 0.000000044, 0.000000006),
         'output',
             toFloat64(usage_details['output']) * if(
                 toDayOfWeek(toTimeZone(start_time, 'Asia/Shanghai')) BETWEEN 1 AND 5
                 AND (toHour(toTimeZone(start_time, 'Asia/Shanghai')) BETWEEN 9 AND 11
                      OR toHour(toTimeZone(start_time, 'Asia/Shanghai')) BETWEEN 14 AND 17),
-                0.000008, 0.000004),
+                1, 0.5)
+            * if(provided_model_name LIKE '%pro%', 0.00000396, 0.00000120),
         'total',
             toFloat64(usage_details['input']) * if(
                 toDayOfWeek(toTimeZone(start_time, 'Asia/Shanghai')) BETWEEN 1 AND 5
                 AND (toHour(toTimeZone(start_time, 'Asia/Shanghai')) BETWEEN 9 AND 11
                      OR toHour(toTimeZone(start_time, 'Asia/Shanghai')) BETWEEN 14 AND 17),
-                0.000002, 0.000001)
+                1, 0.5)
+            * if(provided_model_name LIKE '%pro%', 0.00000132, 0.00000030)
           + toFloat64(usage_details['input_cached_tokens']) * if(
                 toDayOfWeek(toTimeZone(start_time, 'Asia/Shanghai')) BETWEEN 1 AND 5
                 AND (toHour(toTimeZone(start_time, 'Asia/Shanghai')) BETWEEN 9 AND 11
                      OR toHour(toTimeZone(start_time, 'Asia/Shanghai')) BETWEEN 14 AND 17),
-                0.00000004, 0.00000002)
+                1, 0.5)
+            * if(provided_model_name LIKE '%pro%', 0.000000044, 0.000000006)
           + toFloat64(usage_details['output']) * if(
                 toDayOfWeek(toTimeZone(start_time, 'Asia/Shanghai')) BETWEEN 1 AND 5
                 AND (toHour(toTimeZone(start_time, 'Asia/Shanghai')) BETWEEN 9 AND 11
                      OR toHour(toTimeZone(start_time, 'Asia/Shanghai')) BETWEEN 14 AND 17),
-                0.000008, 0.000004)
+                1, 0.5)
+            * if(provided_model_name LIKE '%pro%', 0.00000396, 0.00000120)
     )
 WHERE type = 'GENERATION'
   AND notEmpty(usage_details)
 SETTINGS mutations_sync = 2;
-
--- 校验：应为 0（有 usage 却没成本）；总成本单位是人民币元
--- SELECT countIf(empty(cost_details) AND notEmpty(usage_details)) AS unpriced,
---        round(sum(total_cost), 2) AS cny
--- FROM default.observations WHERE type = 'GENERATION';

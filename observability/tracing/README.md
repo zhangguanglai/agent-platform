@@ -165,29 +165,30 @@ Langfuse 的成本是**摄入时**用「模型定义」算出来的，不是查�
 登记（幂等；读同目录 `.env` 的全部 `LANGFUSE_AUTH_*`，每个对应一个项目；价格变了会先删后建）：
 
 ```powershell
-python observability/tracing/ensure_models.py            # 登记 deepseek-flash / deepseek-v4-pro
+python observability/tracing/ensure_models.py            # 按美元官方价登记 deepseek-flash / deepseek-v4-pro
 python observability/tracing/ensure_models.py --dry-run  # 只看会写什么
-python observability/tracing/ensure_models.py --currency usd --usd-rate 7.1   # 想按美元入库再折算
+python observability/tracing/ensure_models.py --currency cny   # 只有要人民币口径时才用
 ```
 
-价格基准（**人民币元** / 1M tokens，2026-12 官方价
-[api-docs.deepseek.com/zh-cn/quick_start/pricing](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)）：
+价格基准（**美元** / 1M tokens，2026-12 官方价
+[api-docs.deepseek.com/quick_start/pricing](https://api-docs.deepseek.com/quick_start/pricing/)）：
 
 | usage key | flash 峰时 | flash 谷时 | pro 峰时 | pro 谷时 |
 |:--|--:|--:|--:|--:|
-| `input`（cache miss） | 2 | 1 | 9 | 4.5 |
-| `input_cached_tokens`（cache hit） | 0.04 | 0.02 | 0.30 | 0.15 |
-| `output` | 8 | 4 | 27 | 13.5 |
+| `input`（cache miss） | 0.30 | 0.15 | 1.32 | 0.66 |
+| `input_cached_tokens`（cache hit） | 0.006 | 0.003 | 0.044 | 0.022 |
+| `output` | 1.20 | 0.60 | 3.96 | 1.98 |
 
 峰时 = 北京时间周一至周五 09:00–12:00、14:00–18:00（不含法定节假日），其余为谷时。
 
-**币种说明**：Langfuse 的 cost 字段没有币种概念，界面固定用 `$` 渲染。本仓按**人民币入库**——数值
-就是元，看板上的 `$` 只是 Langfuse 的固定符号（模板看板已改名「成本看板（人民币 CNY）」并加说明）。
-要用美元口径就加 `--currency usd` 重跑 `ensure_models.py`，并改 `backfill_costs.sql` 的系数。
+**币种口径**：Langfuse 的 cost 字段没有币种概念，界面固定用 `$` 渲染。本仓按**美元官方价入库**，
+数值与 `$` 符号一致，看板已改名「成本看板（USD）」。人民币价与美元价是两套独立官方价目（非汇率
+换算），要切人民币需 `--currency cny` 并把 `backfill_costs.sql` 的系数换成元、两张表整体重跑，否则
+新老数据混币。
 
 脚本登记的是**峰价**，所以新数据的成本是上界；历史数据用 `backfill_costs.sql` 按每行 `start_time`
-的北京时间自动分峰谷、是精确值（2026-12-09 实测：1788 条 GENERATION 回填 ¥12.95，全按峰价约 ¥20）。
-Langfuse 不支持按时间段定价，「新数据峰价上界 + 历史精确回填」是当前取舍。
+的北京时间自动分峰谷、是精确值（2026-12-09 实测：2218 条 GENERATION、其中 91 条无 usage，USD 回填
+合计 $2.44）。Langfuse 不支持按时间段定价，「新数据峰价上界 + 历史精确回填」是当前取舍。
 
 验证：
 
@@ -196,7 +197,7 @@ Langfuse 不支持按时间段定价，「新数据峰价上界 + 历史精确�
 curl.exe -s -u "$env:LANGFUSE_PUBLIC_KEY:$env:LANGFUSE_SECRET_KEY" "http://127.0.0.1:3030/api/public/traces?limit=1"
 
 # 库里还有多少 GENERATION 没有成本（unpriced 只应包含没有 usage 的行）
-docker exec agentteams-tracing-clickhouse-1 clickhouse-client -q "SELECT countIf(empty(cost_details)) AS unpriced, count() AS gens, round(toFloat64(sum(total_cost)), 2) AS cny FROM default.observations WHERE type='GENERATION'"
+docker exec agentteams-tracing-clickhouse-1 clickhouse-client -q "SELECT countIf(empty(cost_details)) AS unpriced, count() AS gens, round(toFloat64(sum(total_cost)), 2) AS usd FROM default.observations WHERE type='GENERATION'"
 ```
 
 ## 排障
@@ -210,7 +211,7 @@ docker exec agentteams-tracing-clickhouse-1 clickhouse-client -q "SELECT countIf
 | trace 有了但 Dashboard 页 401 | 需要管理员会话 | 用管理员登录 Dashboard 再看页面 |
 | Cost Dashboard 全 0 / API `totalCost=0` | 模型没登记，摄入时算不出成本 | 跑 `python observability/tracing/ensure_models.py`；只对之后的数据生效 |
 | 新数据有成本、历史仍为 0 | 成本不回溯 | 执行 `observability/tracing/backfill_costs.sql` |
-| 看板显示 `$`、但数值是元 | Langfuse 无币种概念，符号固定 | 正常，见上文「币种说明」 |
+| 看板显示 `$` 且数值是美元 | 本仓按美元官方价入库，符号与数值一致 | 正常；要人民币口径见上文「币种口径」 |
 | v4 起来了但 `events_full` 恒为 0 | 写入没带 `x-langfuse-ingestion-version: 4` | 在 Collector Headers 里加上该头并重新 apply |
 | `background_migrations` 里 5 个 `v4_step_*` 一直未完成 | 历史回填被关（`LANGFUSE_BACKGROUND_MIGRATION_V4_ENABLE_HISTORIC_BACKFILL=false`） | 属预期；要回填再打开并预留 3× 磁盘 |
 
