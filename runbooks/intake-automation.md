@@ -104,3 +104,19 @@ plan 的节点 schema：`{"id","assignedTo","spec","dependsOn"}`，
 [ ] schtasks 注册后 10 分钟内日志有新行
 [ ] 人为造一个卡单（不要真造），dispatch_watch 能报出 STUCK 并退出码 3
 ```
+
+
+## 6. Matrix 429：登录被限流导致派发失败
+
+**症状**：`intake.py --pull --apply` 抛 `HTTPError: HTTP Error 429: Too Many Requests`，重跑多次都一样。
+
+**原因**：`matrix_send` 每次发送都重新 `/_matrix/client/v3/login`，Synapse 的 `rc_login` 配额（默认约 0.17 次/秒、突发 3）很快耗尽；发送本身（`rc_message`）反而还有余量。`Retry-After` 常是 30–120 秒。
+
+**修复**（2026-12-09）：`scripts/smoke_task.py` 的 `matrix_send` 现在
+
+1. 把 admin token 缓存到临时目录（30 分钟有效），正常路径不再登录；
+2. 遇到 429 读取 `Retry-After` 退避重试（最多 6 次）；
+3. `scripts/intake.py` 直接复用这个实现，不再维护第二份登录逻辑。
+
+**排障提示**：429 持续时先看 `Retry-After`；它很大说明是登录配额而非消息配额，等一个周期即可，
+不要靠"换个房间再试"绕过——那只会继续消耗登录配额。

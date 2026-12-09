@@ -1217,3 +1217,5 @@ D:\MyWorkspace\Agent-Harness-Learning\plans\
 untime/matrix/state.json 的 pending 无效（控制器重放 recovery）；改 
 ooms.<id>.through 游标无效（准入在服务端执行记录）；bridge 的 message_cancel 被服务端以「backfill or verify the room's missing history」拒绝。因此 chip-deep#10/#12 的主任务两次取消（	ask-b8cfd453、	ask-a2b4ec03、	ask-c93fcf75），#35 的 impl 节点则已 completed（i/task-45e5-langfuse、b0177a、14 个离线测试通过）。预防措施已上线：prompts/leader.md + 两个 profile 的 
 unConstraints.leader 禁止 Leader 调用文件系统工具（PR #54），但这是**降低触发概率**，不是修复。
+
+43. **Intake 派发的 Matrix 429 修复**（2026-12-09）。`matrix_send` 每次发送都重新登录，Synapse `rc_login` 配额耗尽后 `intake.py --pull --apply` 连续 429；现改为缓存 admin token（30 分钟）并按 `Retry-After` 退避重试，`intake.py` 复用同一实现。据此完成 chip-deep #10/#12 重派：新任务 `task-670b6bb8`、`task-516f8bfc` 均被 Leader 规划成 4 节点 DAG 并开始执行。
