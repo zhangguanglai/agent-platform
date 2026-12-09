@@ -16,6 +16,7 @@
 | `dsh-02-session-recovery-message-not-admitted.md` | DSH | 容器重启后会话恢复失败，且重发会再命中 | 中（可 sleep→wake 绕行） |
 | `dsh-03-message-not-admitted-after-failed-turn.md` | DSH / teamharness 适配层 | 一次失败的 turn 之后整段会话不可用，任务静默停在 planned，重发同一条消息仍命中 | 高（静默丢任务，需重建容器） |
 | `agentteams-03-ingested-inputs-never-dispatched.md` | AgentTeams | 消息已 ingest 进 `runtime/matrix` 却永不 claim，且所有跳过分支都不打日志 | 高（静默丢工作、不可观测） |
+| `agentteams-05-dashboard-missing-fs-bucket.md` | AgentTeams（dashboard installer） | 安装脚本不给 Dashboard 注入 `AGENTTEAMS_FS_BUCKET`，产物页固定 503「文件存储未配置」 | 中（产物页不可用，数据无损） |
 
 证据都来自本仓 `evals/results/S-001-*.json` 与 `docker logs`，时间戳是 UTC。
 

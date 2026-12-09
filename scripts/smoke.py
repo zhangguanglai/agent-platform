@@ -23,6 +23,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 LOCK = ROOT / "versions" / "platform.lock.yaml"
 CONTROLLER = "agentteams-controller"
+DASHBOARD = "agentteams-dashboard"
 
 
 class Checks:
@@ -59,6 +60,36 @@ def run(cmd: list[str], timeout: int = 120) -> subprocess.CompletedProcess:
 
 def docker(*args: str, timeout: int = 120) -> subprocess.CompletedProcess:
     return run(["docker", *args], timeout=timeout)
+
+
+def container_env(name: str) -> dict[str, str] | None:
+    """Env of a running container, or None when it cannot be inspected."""
+    proc = docker("inspect", name, "--format", "{{range .Config.Env}}{{println .}}{{end}}")
+    if proc.returncode != 0:
+        return None
+    env: dict[str, str] = {}
+    for line in proc.stdout.splitlines():
+        if "=" in line:
+            key, value = line.split("=", 1)
+            env[key.strip()] = value.strip()
+    return env
+
+
+def storage_verdict(dash_env: dict[str, str] | None, ctrl_env: dict[str, str]) -> tuple[str, str]:
+    """产物页依赖 Dashboard 进程的 bucket env；返回 (verdict, detail)，verdict 取 ok/fail/warn。
+
+    Dashboard 的 bucket 只在 Next 启动时读取（`AGENTTEAMS_FS_BUCKET || AGENTTEAMS_MINIO_BUCKET`），
+    缺失时 `/api/agentteams/collaboration-files` 固定 503「文件存储未配置」，产物页显示为空。
+    """
+    if dash_env is None:
+        return "warn", "cannot inspect agentteams-dashboard env"
+    bucket = dash_env.get("AGENTTEAMS_FS_BUCKET") or dash_env.get("AGENTTEAMS_MINIO_BUCKET")
+    if not bucket:
+        return "fail", "AGENTTEAMS_FS_BUCKET missing on agentteams-dashboard -> 产物页报「文件存储未配置」"
+    ctrl_bucket = ctrl_env.get("AGENTTEAMS_MINIO_BUCKET")
+    if ctrl_bucket and bucket != ctrl_bucket:
+        return "fail", f"bucket {bucket!r} != controller {ctrl_bucket!r}"
+    return "ok", f"bucket={bucket}"
 
 
 def agt_json(kind: str, checks: Checks) -> dict | None:
@@ -327,6 +358,16 @@ def check_dashboard(lock: dict, checks: Checks) -> None:
         checks.ok("dashboard", f"{url} -> 200")
     else:
         checks.fail("dashboard", f"{url} -> {code}")
+
+    # 产物页/文件面板走后端 collaboration-files -> MinIO；bucket 只在 Next 启动时读取，
+    # 缺失时接口固定 503「文件存储未配置」，产物页即使有文件也显示为空（2026-12-06 实际发生过）。
+    verdict, detail = storage_verdict(container_env(DASHBOARD), container_env(CONTROLLER) or {})
+    if verdict == "ok":
+        checks.ok("dashboard storage", detail)
+    elif verdict == "warn":
+        checks.warn("dashboard storage", detail)
+    else:
+        checks.fail("dashboard storage", detail)
 
 
 def check_builtin_skills(checks: Checks) -> None:

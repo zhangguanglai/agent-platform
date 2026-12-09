@@ -43,6 +43,7 @@ docker exec agentteams-controller sh -c "agt get workers -o json" | Out-File -En
 | 节点已执行完但状态不动、下游不触发 | 任务状态回写丢失（上游） | 记录 exec id 与日志时间，人工推进节点；按 ADR-0002 走上游 |
 | 节点 `in_progress`，worker 日志停在 `inference.begin`、之后无任何工具事件 | 单次推理静默挂起（TASK-0006 在 python-dev 上实测 12 分钟） | `python scripts/closure_watch.py` 会报 `suspended`；处置是 `agt task cancel` 后重派，**重启 worker 不会自愈** |
 | 节点提交 `BLOCKED`：报告说仓库不存在 / `No module named pytest` / `github.com:443` 超时 | Worker 容器里没有业务仓 / 无出网 / 工具链缺失 | 见 §6「任务 BLOCKED 先查环境三连」；**不要重试节点**，结果一样 |
+| 产物页 / 文件面板报 `文件存储未配置`（HTTP 503），但任务明明有 `artifacts/` | Dashboard 进程缺 `AGENTTEAMS_FS_BUCKET`（MinIO 数据本身正常） | 见 §10「产物页显示为空」；补 env 后**重建**容器，`docker restart` 不生效 |
 
 > 上表后四行是 2026-12-05 S-001 实跑新增。处置原则见 `docs/adr/0002-upstream-defect-handling.md`
 > （L0 观测 → L1 配置绕行 → L2 补丁 → L3 上游；默认停在 L1）。
@@ -254,6 +255,64 @@ inference.begin  room_id=!9gA0L4XM…   →   inference.end exit_code=0
 
 
 
+
+## 10. 产物页显示为空：`文件存储未配置`（2026-12-06 首次，2026-12-09 复核补门禁）
+
+**症状**：`http://127.0.0.1:13000/#workbench/tasks/artifacts` 右侧文件列表红字
+`文件存储未配置`，`/api/agentteams/collaboration-files/` 返回 503；但任务详情里确实有
+`artifacts/<sha256>` 交付物（`agt task files list` 或 MinIO `mc ls` 都能看到）。
+
+**根因**：Dashboard 的 MinIO bucket 只在 Next.js **进程启动时**读取
+（`/app/src/lib/minio-client.ts` 的 `getMinioBucket()` = `AGENTTEAMS_FS_BUCKET || AGENTTEAMS_MINIO_BUCKET`），
+缺变量时 `collaboration-files/route.ts` 直接 `error('文件存储未配置', 503)`。安装脚本创建的
+`agentteams-dashboard` 容器只注入了 `AGENTTEAMS_FS_ENDPOINT/ACCESS_KEY/SECRET_KEY`，**没有 bucket**；
+controller 的 embedded MinIO（`http://127.0.0.1:9000`，bucket `agentteams-storage`）一直正常，
+所以「文件存在但页面为空」。
+
+**先确认不是数据问题**：
+
+```powershell
+docker exec agentteams-controller sh -c "mc alias set local http://127.0.0.1:9000 admin <password> >/dev/null 2>&1; mc ls local/agentteams-storage/teams/<app>/shared/tasks/<task>/artifacts/"
+```
+
+**处理（改容器，不改镜像）**：
+
+```powershell
+# 1. 取现有 env，追加 bucket（其它变量原样保留；文件放 .tmp，已被 .gitignore 忽略）
+docker inspect agentteams-dashboard --format "{{range .Config.Env}}{{println .}}{{end}}" |
+  Set-Content .tmp\dashboard.env.new -Encoding utf8
+"AGENTTEAMS_FS_BUCKET=agentteams-storage" | Add-Content .tmp\dashboard.env.new -Encoding utf8
+
+# 2. 重建（保留 network / 端口 / 卷 / restart 策略；镜像取 lock 里 control.dashboard 的 digest）
+docker stop agentteams-dashboard
+docker rename agentteams-dashboard agentteams-dashboard-bak
+docker run -d --name agentteams-dashboard --restart unless-stopped `
+  --network agentteams-net -p 127.0.0.1:13000:3000 `
+  -v agentteams-dashboard-data:/data/agentteams-dashboard `
+  --env-file .tmp\dashboard.env.new `
+  <lock 中 control.dashboard 的镜像 tag@digest>
+```
+
+**验证**：
+
+```powershell
+# 登录必须带尾部斜杠（否则 308 且 body 为空）；账号口令从环境变量或安装时保存的文件读取，不要回显
+POST http://127.0.0.1:13000/api/auth/login/   {"username":"admin","password":"***"}
+# 任务产物目录应 200 且含 artifacts/
+GET  http://127.0.0.1:13000/api/agentteams/collaboration-files/?prefix=&room=<url-encoded roomId>&taskId=<taskId>
+GET  http://127.0.0.1:13000/api/agentteams/collaboration-files/?prefix=artifacts/&room=...&taskId=...
+python scripts/smoke.py    # 应有 [PASS] dashboard storage: bucket=agentteams-storage
+```
+
+**注意**：
+
+- `smoke.py` 的 `dashboard storage` 检查覆盖两种情况：dashboard 缺 bucket（FAIL）、
+  bucket 与 controller 的 `AGENTTEAMS_MINIO_BUCKET` 不一致（FAIL）；dashboard 容器不存在时只 WARN。
+- 重装 Dashboard 若沿用旧脚本仍会复现（installer 缺陷），上游草稿见
+  `docs/upstream-issues/agentteams-05-dashboard-missing-fs-bucket.md`；重装后先跑 smoke。
+- 界面报错里的 `/api/agentteams/collab/files/` 不是真实路由（真实路由是 `collaboration-files`），
+  不要按这个路径排查。
+- 关联 issue：`#56`。
 
 ## 11. 重启后回复投递失败 / 幽灵 pending（2026-12-06，p20 起自愈）
 
