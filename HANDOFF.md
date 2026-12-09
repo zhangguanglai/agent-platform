@@ -251,6 +251,10 @@ python scripts/smoke.py
 `api_keys.fast_hashed_secret_key` 与 `.env` secret 不一致时报 `Invalid credentials`；
 `apply` 必须带 `revision` 否则 409；Worker 要 `sleep`→`wake` 重建才拿到 OTEL 变量。
 
+成本（2026-12-09）：Langfuse 是**摄入时**按模型定义计价，`deepseek-flash` 没登记过 → `totalCost`
+恒 0、Cost Dashboard 全空。已在 chipdeep / trading-agents 两个项目登记峰价（上界，实测真花约 64%），
+历史 1784 条 GENERATION 用 `backfill_costs.sql` 回填 ≈ \$3.02；脚本与说明见 `observability/tracing/`。
+
 ---
 
 ---
