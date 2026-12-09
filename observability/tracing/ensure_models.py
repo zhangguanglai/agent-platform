@@ -38,20 +38,25 @@ from pathlib import Path
 ENV_FILE = Path(__file__).with_name(".env")
 PER_MILLION = 1_000_000
 
-# 峰时人民币价（元 / 百万 tokens）。谷时是峰时的一半，Langfuse 只能登记一个值，取峰价。
-PEAK_CNY = {
-    "deepseek-flash": {"input": 2.0, "input_cached_tokens": 0.04, "output": 8.0},
-    "deepseek-v4-pro": {"input": 9.0, "input_cached_tokens": 0.30, "output": 27.0},
+# 峰时官方价（$/1M tokens 与 元/1M tokens 两套官方价目，见
+# https://api-docs.deepseek.com/quick_start/pricing/ 与 /zh-cn/ 同名页）。
+# 谷时是峰时的一半，Langfuse 只能登记一个值，取峰价。
+PEAK_PRICES = {
+    "usd": {
+        "deepseek-flash": {"input": 0.30, "input_cached_tokens": 0.006, "output": 1.20},
+        "deepseek-v4-pro": {"input": 1.32, "input_cached_tokens": 0.044, "output": 3.96},
+    },
+    "cny": {
+        "deepseek-flash": {"input": 2.0, "input_cached_tokens": 0.04, "output": 8.0},
+        "deepseek-v4-pro": {"input": 9.0, "input_cached_tokens": 0.30, "output": 27.0},
+    },
 }
 
-DEFAULT_USD_RATE = 7.1  # 只影响 --currency usd 的折算
 
-
-def models_for(currency: str, usd_rate: float) -> list[dict]:
+def models_for(currency: str) -> list[dict]:
     models = []
-    for name, cny in PEAK_CNY.items():
-        scale = 1.0 if currency == "cny" else 1.0 / usd_rate
-        prices = {key: value * scale / PER_MILLION for key, value in cny.items()}
+    for name, table in PEAK_PRICES[currency].items():
+        prices = {key: value / PER_MILLION for key, value in table.items()}
         pattern = "(?i)^(deepseek/)?" + name.replace("-", r"\-") + "$"
         models.append(
             {
@@ -160,8 +165,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="登记 Langfuse 模型价格（幂等；价格变化时先删后建）")
     parser.add_argument("--url", default="http://127.0.0.1:3030", help="Langfuse 地址")
     parser.add_argument("--env-file", type=Path, default=ENV_FILE, help="默认读同目录 .env")
-    parser.add_argument("--currency", choices=["cny", "usd"], default="cny", help="入库币种，默认 cny")
-    parser.add_argument("--usd-rate", type=float, default=DEFAULT_USD_RATE, help="--currency usd 时的汇率")
+    parser.add_argument("--currency", choices=["usd", "cny"], default="usd", help="价目口径，默认 usd（与 Langfuse 的 $ 符号一致）")
     parser.add_argument("--dry-run", action="store_true", help="只打印将写入的模型")
     args = parser.parse_args()
 
@@ -170,7 +174,7 @@ def main() -> int:
         print(f"没有在 {args.env_file} 或环境变量里找到 LANGFUSE_AUTH_*", file=sys.stderr)
         return 1
 
-    models = models_for(args.currency, args.usd_rate)
+    models = models_for(args.currency)
     failures = 0
     for app, auth in targets:
         for model in models:
