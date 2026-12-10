@@ -1,4 +1,4 @@
-# 本机自建的追踪栈：Langfuse v4（存储 + 查询）
+# 本机自建的追踪栈：Langfuse v4（存储 + 查询）+ OTel Collector（路由/缓冲/脱敏）
 #
 # 用法（在 observability/tracing 目录）：
 #   docker compose --env-file .env up -d
@@ -120,13 +120,22 @@ services:
         aliases: [agentteams-otel-collector]
     volumes:
       - ./otel-config.yaml:/etc/otel/config.yaml:ro
+      - otel-file-storage:/var/lib/otelcol/file_storage
     environment:
-      LANGFUSE_AUTH_CHIPDEEP: ${LANGFUSE_AUTH_CHIPDEEP:?set LANGFUSE_AUTH_CHIPDEEP in .env}
-      LANGFUSE_AUTH_TRADINGAGENTS: ${LANGFUSE_AUTH_TRADINGAGENTS:?set LANGFUSE_AUTH_TRADINGAGENTS in .env}
+      CHIPDEEP_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:?set LANGFUSE_PUBLIC_KEY in .env}
+      CHIPDEEP_SECRET_KEY: ${LANGFUSE_SECRET_KEY:?set LANGFUSE_SECRET_KEY in .env}
+      TRADINGAGENTS_PUBLIC_KEY: ${LANGFUSE_TA_PUBLIC_KEY:?set LANGFUSE_TA_PUBLIC_KEY in .env}
+      TRADINGAGENTS_SECRET_KEY: ${LANGFUSE_TA_SECRET_KEY:?set LANGFUSE_TA_SECRET_KEY in .env}
     depends_on:
       - langfuse-web
     ports:
       - "127.0.0.1:4318:4318"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:13133/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
     restart: unless-stopped
 
   langfuse-web:
@@ -218,3 +227,4 @@ volumes:
   clickhouse-logs:
   redis-data:
   minio-data:
+  otel-file-storage:
