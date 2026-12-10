@@ -304,7 +304,16 @@ def close_out(args: argparse.Namespace) -> dict:
     if number is None:
         raise SystemExit(f"cannot find an issue number in task title {title!r}")
 
+    # docs/delivery-flow.md step 1: the issue must exist before a branch is cut.
+    issue = gh("GET", f"/repos/{slug}/issues/{number}")
+    if "pull_request" in issue:
+        raise SystemExit(f"#{number} is a pull request, not an issue")
+    if issue.get("state") != "open":
+        print(f"warning: #{number} is {issue.get('state')}, continuing because the task is"
+              f" {status}", file=sys.stderr)
+
     report = {"task": args.task, "app": args.app, "title": title, "status": status,
+              "issue_state": issue.get("state"),
               "issue": number, "generated_at": now(), "applied": bool(args.apply)}
 
     if status != "completed" and not args.force:
