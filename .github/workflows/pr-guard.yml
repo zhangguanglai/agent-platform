@@ -3,11 +3,28 @@ name: pr-guard
 # Enforces docs/delivery-flow.md for every pull request:
 #   * head branch must be ai/<topic> (bots excepted)
 #   * body must link a real issue (Closes/Fixes/Refs #N)
+#
+# It is also a reusable workflow so the business repos keep one copy of the
+# rules instead of three drifting copies. Caller (e.g. chip-deep):
+#
+#   name: pr-guard
+#   on:
+#     pull_request:
+#       types: [opened, edited, reopened, synchronize]
+#   permissions:
+#     contents: read
+#     issues: read
+#     pull-requests: read
+#   jobs:
+#     guard:
+#       uses: zhangguanglai/agent-platform/.github/workflows/pr-guard.yml@main
+#
 # Keep this job required in branch protection so a red guard blocks the merge.
 
 on:
   pull_request:
     types: [opened, edited, reopened, synchronize]
+  workflow_call:
 
 permissions:
   contents: read
@@ -20,13 +37,22 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
+      # Same repo: run the script from the pull request itself (so changes to
+      # the rules are tested before merge). Called from another repo: fetch the
+      # canonical copy from public agent-platform@main.
+      - name: Resolve guard script
+        run: |
+          if [ -f .github/scripts/check_pr_issue.py ]; then
+            echo "GUARD_PATH=.github/scripts/check_pr_issue.py" >> "$GITHUB_ENV"
+          else
+            curl -fsSL "https://raw.githubusercontent.com/zhangguanglai/agent-platform/main/.github/scripts/check_pr_issue.py" \
+              -o "$RUNNER_TEMP/check_pr_issue.py"
+            echo "GUARD_PATH=$RUNNER_TEMP/check_pr_issue.py" >> "$GITHUB_ENV"
+          fi
 
       - name: Linked issue and branch prefix
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           PR_EVENT: ${{ toJSON(github.event.pull_request) }}
-        run: python .github/scripts/check_pr_issue.py
+        run: python "$GUARD_PATH"
