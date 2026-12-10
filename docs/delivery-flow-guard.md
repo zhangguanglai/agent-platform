@@ -84,7 +84,17 @@ jobs:
 
 | 仓库 | required status checks |
 |:--|:--|
-| chip-deep | `语法编译 + 全部测试（最小依赖）`、`静态检查（致命错误 + 防误提交密钥/数据）`、`guard / Linked issue and branch prefix` |
-| trading_agents | `backend-checks`、`deployment-checks`、`frontend-checks`、`guard / Linked issue and branch prefix` |
+| chip-deep | `语法编译 + 全部测试（最小依赖）`、`静态检查（致命错误 + 防误提交密钥/数据）`、`镜像构建校验`、`guard / guard` |
+| trading_agents | `backend-checks`、`deployment-checks`、`frontend-checks`、`guard / guard` |
+
+> 名字是 `guard / guard`（调用方 job 名 / 被调用 job 名），不是 step 名。
 
 业务仓的 `agent:ready` 标签 + `intake.py` 已经保证「先有 issue」，`pr-guard` 负责兜住「直接开 PR」的口子。
+
+## 验证记录（2026-12-10）
+
+| 仓库 | PR | guard 结果 | 说明 |
+|:--|:--|:--|:--|
+| chip-deep | #27 | `guard / guard` success | 跨仓调用跑通，body 含 `Closes #26` |
+| trading_agents | #47 | `guard / guard` success | 跨仓调用跑通，body 含 `Closes #46` |
+| chip-deep | #29（已关） | **failure** | 故意不写 issue 引用：其余三项 CI 全绿，只有 guard 红 |
