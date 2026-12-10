@@ -21,6 +21,8 @@ import argparse
 import json
 import os
 import re
+import shutil
+import subprocess
 import sys
 import time
 import urllib.error
@@ -42,6 +44,23 @@ def api(path: str) -> Any:
     token = os.environ.get("github_pat") or os.environ.get("GITHUB_TOKEN")
     if not token:
         raise SystemExit("set github_pat (or GITHUB_TOKEN) before running flow_audit.py")
+
+    # curl.exe is used first: on this host urllib hits intermittent TLS EOFs.
+    curl = shutil.which("curl")
+    if curl:
+        proc = subprocess.run(
+            [curl, "-s", "-f", "--retry", "3", "--retry-all-errors", "--retry-delay", "2",
+             "-H", "Authorization: Bearer " + token,
+             "-H", "Accept: application/vnd.github+json",
+             "-H", "X-GitHub-Api-Version: 2022-11-28",
+             API + path],
+            capture_output=True, text=True, encoding="utf-8", errors="replace")
+        if proc.returncode == 22:  # curl -f: HTTP error
+            raise urllib.error.HTTPError(API + path, 404, "not found", None, None)
+        if proc.returncode != 0:
+            raise SystemExit(f"curl failed ({proc.returncode}) on {path}: {proc.stderr[:200]}")
+        return json.loads(proc.stdout)
+
     request = urllib.request.Request(
         API + path,
         headers={
@@ -50,21 +69,9 @@ def api(path: str) -> Any:
             "X-GitHub-Api-Version": "2022-11-28",
         },
     )
-    for attempt in range(3):
-        try:
-            with urllib.request.urlopen(request, timeout=30) as response:
-                return json.loads(response.read().decode("utf-8"))
-        except urllib.error.HTTPError as exc:
-            if exc.code in (403, 429) and attempt < 2:
-                time.sleep(3 * (attempt + 1))
-                continue
-            raise
-        except urllib.error.URLError:
-            if attempt < 2:
-                time.sleep(2)
-                continue
-            raise
-    raise SystemExit("unreachable")
+    with urllib.request.urlopen(request, timeout=30) as response:
+        return json.loads(response.read().decode("utf-8"))
+
 
 
 def audit_repo(slug: str, limit: int) -> list[dict[str, Any]]:
