@@ -58,3 +58,33 @@
 4. 如果是脚本漏洞导致的，**修脚本并加用例**，不要只补这一次。
 
 2026-12-10 的 PR #75 就是按这个流程补的（issue #76），并把 `pr-guard` 本身也按流程走：issue #77 → 分支 `ai/pr-guard` → PR #78。
+
+## 业务仓接入（一次 10 行）
+
+`pr-guard` 支持 `workflow_call`，业务仓（chip-deep、trading_agents）不要复制脚本，只放一个调用文件：
+
+```yaml
+# 业务仓 .github/workflows/pr-guard.yml
+name: pr-guard
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+jobs:
+  guard:
+    uses: zhangguanglai/agent-platform/.github/workflows/pr-guard.yml@main
+```
+
+跨仓调用时，`check_pr_issue.py` 从 `agent-platform@main` 下载（业务仓没有这个文件）；同仓 PR 仍运行本 PR 里的脚本，规则改动因此先被自己的 CI 验证。
+
+然后到各仓 Settings → Branches → 保护 `main`：
+
+| 仓库 | required status checks |
+|:--|:--|
+| chip-deep | `语法编译 + 全部测试（最小依赖）`、`静态检查（致命错误 + 防误提交密钥/数据）`、`guard / Linked issue and branch prefix` |
+| trading_agents | `backend-checks`、`deployment-checks`、`frontend-checks`、`guard / Linked issue and branch prefix` |
+
+业务仓的 `agent:ready` 标签 + `intake.py` 已经保证「先有 issue」，`pr-guard` 负责兜住「直接开 PR」的口子。
