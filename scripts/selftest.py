@@ -136,6 +136,22 @@ def mutate_repo_branch_pattern(root: Path) -> None:
     dump(root / "profiles" / "chipdeep" / "profile.yaml", doc)
 
 
+def mutate_zero_quota(root: Path) -> None:
+    """Team quota must be a positive token budget."""
+    path = root / "profiles" / "chipdeep" / "profile.yaml"
+    doc = load(path)
+    doc["spec"]["tenancy"]["quota"]["tokens"] = 0
+    dump(path, doc)
+
+
+def mutate_missing_quota(root: Path) -> None:
+    """Every tenant must declare a Team token quota."""
+    path = root / "profiles" / "chipdeep" / "profile.yaml"
+    doc = load(path)
+    doc["spec"]["tenancy"].pop("quota", None)
+    dump(path, doc)
+
+
 def mutate_team_name(root: Path) -> None:
     """Team name must be <squad>-squad."""
     path = root / "profiles" / "chipdeep" / "profile.yaml"
@@ -176,6 +192,8 @@ CASES = [
     ("render.py", "empty identity", mutate_empty_identity, "identity"),
     ("render.py", "duplicate repo id", mutate_duplicate_repo_id, "duplicate repo id"),
     ("render.py", "repo branch pattern outside ai/", mutate_repo_branch_pattern, "branchPattern"),
+    ("render.py", "team quota missing", mutate_missing_quota, "missing spec.tenancy.quota"),
+    ("render.py", "team quota tokens not positive", mutate_zero_quota, "tenancy.quota.tokens"),
     ("build_skills.py", "skill frontmatter name mismatch", mutate_skill_frontmatter, "frontmatter name"),
 ]
 
@@ -214,6 +232,20 @@ def check_secret_pattern() -> list[str]:
     for sample in must_not_match:
         if pattern.search(sample):
             errors.append(f"secret scan false-positive on: {sample}")
+    return errors
+
+
+def check_team_quota(root: Path) -> list[str]:
+    """The over-quota fixture must be reported and fail the command."""
+    fixture = root / "scripts" / "fixtures" / "quota-usage-over.json"
+    code, out = run_gate(root, "team_quota.py", "--usage-file", str(fixture))
+    errors: list[str] = []
+    if code != 1:
+        errors.append(f"team_quota.py over fixture must exit 1, got {code}")
+    if "OVER" not in out:
+        errors.append("team_quota.py did not mark the over-quota team")
+    if "chipdeep-squad" not in out:
+        errors.append("team_quota.py output lost the team name")
     return errors
 
 
@@ -256,6 +288,16 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 print("  [PASS] secret scan: catches keys, ignores task IDs")
                 property_checks = 1
+
+        if "quota" in args.filter or not args.filter:
+            errors = check_team_quota(clean)
+            if errors:
+                for error in errors:
+                    print(f"[FAIL] {error}")
+                failures += len(errors)
+            else:
+                print("  [PASS] team quota: over-limit fixture is reported")
+                property_checks += 1
 
         # 3. each mutation must be caught by the right gate with the right reason
         for index, (script, name, mutate, expect) in enumerate(cases):

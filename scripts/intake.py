@@ -17,6 +17,7 @@
     python scripts/intake.py --list                     # 看 backlog
     python scripts/intake.py --pull                     # 拉取 issue，dry-run 打印将做什么
     python scripts/intake.py --pull --apply --limit 3   # 真发（写 spec + 发给 Manager）
+    python scripts/intake.py --pull --apply --quota-mode block  # Team 超配额时不派发
     python scripts/intake.py --status                   # 用 agt get tasks 回填状态
     python scripts/intake.py --new-issue tasks/requests/TASK-0004.md --apply   # 从本地稿建 issue
     python scripts/intake.py --check                    # 离线自检（不访问网络）
@@ -40,6 +41,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+import team_quota  # noqa: E402  (同目录脚本；只在派发闸门用到)
+
 BACKLOG_ROOT = ROOT / "tasks" / "backlog"
 MANAGER = "agentteams-manager"
 CONTROLLER = "agentteams-controller"
@@ -493,12 +497,46 @@ def link_tasks(store: dict) -> int:
     return linked
 
 
+# ---------------------------------------------------------------- 配额闸门
+def quota_status(app: str, mode: str) -> bool:
+    """返回是否允许派发。mode=warn 只告警；mode=block 超限/查询失败时 fail-closed。"""
+    if mode == "off":
+        return True
+    try:
+        quotas = team_quota.load_quotas()
+        # intake 的 --app 可能是 `chip-deep`，profile 目录是 `chipdeep`；两种都认。
+        candidates = (f"{app}-squad", f"{app.replace('-', '')}-squad")
+        team = next((name for name in candidates if name in quotas), "")
+        if not team:
+            known = ", ".join(sorted(quotas))
+            raise team_quota.QuotaError(f"no quota declared for app {app!r} (known teams: {known})")
+        usage, _source = team_quota.load_usage()
+        rows = team_quota.evaluate(quotas, usage)
+        row = next(item for item in rows if item["team"] == team)
+    except Exception as exc:  # noqa: BLE001 - 配额不可用时必须显式决定放行/拒绝
+        print(f"[quota] {team}: unavailable ({exc})")
+        if mode == "block":
+            print("[quota] block: 数据不可用，拒绝派发（fail-closed）")
+            return False
+        print("[quota] warn: 数据不可用，继续派发（fail-open）")
+        return True
+    print(f"[quota] {team}: {row['used']:,}/{row['limit']:,} tokens "
+          f"({row['ratio'] * 100:.1f}%) {row['status']}")
+    if row["status"] == "OVER":
+        if mode == "block":
+            print("[quota] block: 已超配额，拒绝派发；调高 tokens 或等待窗口滑过后重试")
+            return False
+        print("[quota] warn: 已超配额，仅告警")
+    return True
+
+
 # ---------------------------------------------------------------- 主流程
 def pull(args, token: str, owner: str, name: str) -> int:
     app = args.app
     store = load_store(app)
     issues = fetch_issues(owner, name, args.label, token, args.limit)
     print(f"[pull] {owner}/{name}: {len(issues)} issue(s) with label {args.label}")
+    quota_ok = quota_status(app, getattr(args, "quota_mode", "warn"))
     room = args.room or ""
     sent = 0
     for issue in issues:
@@ -523,6 +561,10 @@ def pull(args, token: str, owner: str, name: str) -> int:
             print("    local: 不派发（宿主执行）")
             continue
         if action in ("new", "dispatch") and args.apply:
+            if not quota_ok:
+                item["note"] = "quota: 超限/不可用，被 --quota-mode block 拦截"
+                print("    quota: blocked")
+                continue
             if not room:
                 room = manager_room()
             text = request_message(issue, owner, name, key, item["spec"])
@@ -749,6 +791,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--room", default="", help="Manager 房间 id（默认从平台查）")
     parser.add_argument("--pull", action="store_true", help="拉取 issue 并更新 backlog（默认 dry-run）")
     parser.add_argument("--apply", action="store_true", help="真的写文件并发送给 Manager")
+    parser.add_argument(
+        "--quota-mode",
+        choices=("off", "warn", "block"),
+        default="warn",
+        help="派发前的 Team token 配额闸门：warn 只告警，block 超限/查询失败不派发（默认 warn）",
+    )
     parser.add_argument("--list", action="store_true", help="打印 backlog")
     parser.add_argument("--status", action="store_true", help="用平台任务表回填 backlog 状态")
     parser.add_argument("--comment", action="store_true", help="回填后把任务号回写到 GitHub issue（需 github_pat）")
