@@ -5,25 +5,71 @@
 # Collector 按资源属性 `service.name`（形如 `agentteams-worker-<worker>`）把同一批
 # OTLP 数据分流到两个 Langfuse 项目的 Key，Controller 侧只认识 Collector 一个入口。
 #
-# 凭据不写进本文件：来自同目录 .env 的两个变量
-#   LANGFUSE_AUTH_CHIPDEEP        = "Basic base64(pk:sk)"   （chip-deep 项目）
-#   LANGFUSE_AUTH_TRADINGAGENTS   = "Basic base64(pk:sk)"   （trading-agents 项目）
+# 凭据不写进本文件：来自同目录 .env 的四个变量
+#   CHIPDEEP_PUBLIC_KEY / CHIPDEEP_SECRET_KEY         （chip-deep 项目）
+#   TRADINGAGENTS_PUBLIC_KEY / TRADINGAGENTS_SECRET_KEY（trading-agents 项目）
+#
+# 可靠性：file_storage 持久化发送队列 + retry_on_failure，Langfuse 短暂不可用时
+# 数据先落盘、恢复后自动重发；memory_limiter 防 OOM。
+#
+# 安全：transform/redact 处理器对常见敏感模式（API key、Bearer token）做基础脱敏。
 #
 # 校验：
 #   docker compose --env-file .env logs otel-collector | grep -iE "error|traces"
-#   docker compose --env-file .env exec otel-collector wget -qO- http://127.0.0.1:13133/
+#   docker compose --env-file .env exec otel-collector wget -qO- http://127.0.0.1:13133/health
+
 receivers:
   otlp:
     protocols:
       http:
         endpoint: 0.0.0.0:4318
+        include_metadata: true
       grpc:
         endpoint: 0.0.0.0:4317
+        include_metadata: true
 
 processors:
+  # Prevent OOM by limiting memory usage
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 512
+    spike_limit_mib: 128
+
+  # Redact sensitive patterns from content (basic)
+  transform/redact:
+    error_mode: ignore
+    trace_statements:
+      - context: span
+        statements:
+          # Redact potential API keys / tokens in attributes
+          - replace_pattern(attributes["gen_ai.input"], "sk-[a-zA-Z0-9]{20,}", "[REDACTED]")
+          - replace_pattern(attributes["gen_ai.output"], "sk-[a-zA-Z0-9]{20,}", "[REDACTED]")
+          - replace_pattern(attributes["gen_ai.input"], "Bearer [a-zA-Z0-9._-]+", "Bearer [REDACTED]")
+          - replace_pattern(attributes["gen_ai.output"], "Bearer [a-zA-Z0-9._-]+", "Bearer [REDACTED]")
+
   batch:
-    timeout: 2s
-    send_batch_size: 512
+    send_batch_size: 256
+    send_batch_max_size: 512
+    timeout: 5s
+
+  # Route by explicit app label (fail closed for unknown)
+  attributes/app:
+    actions:
+      # If no explicit app label, try to infer from service.name
+      - key: agentplatform.app
+        action: insert
+        from_attribute: service.name
+        pattern: ^agentteams-worker-(?P<app>[^-]+)(?:-dev\d+)?$
+        # Fallback: will be caught by filter/unknown below
+
+  filter/unknown:
+    error_mode: ignore
+    traces:
+      exclude:
+        match_type: strict
+        resource_attributes:
+          - key: agentplatform.app
+            value: unknown
 
 connectors:
   # 按 worker 名分流：service.name = agentteams-worker-tradingagents-* → 交易应用项目，
@@ -39,26 +85,57 @@ exporters:
   otlphttp/langfuse_chipdeep:
     endpoint: http://langfuse-web:3000/api/public/otel
     headers:
-      Authorization: "${env:LANGFUSE_AUTH_CHIPDEEP}"
+      X-Langfuse-Public-Key: ${env:CHIPDEEP_PUBLIC_KEY}
+      X-Langfuse-Secret-Key: ${env:CHIPDEEP_SECRET_KEY}
       x-langfuse-ingestion-version: "4"
-    timeout: 20s
+    sending_queue:
+      enabled: true
+      num_consumers: 10
+      queue_size: 1000
+      storage: file_storage
+    retry_on_failure:
+      enabled: true
+      initial_interval: 5s
+      max_interval: 30s
+      max_elapsed_time: 300s
+    timeout: 30s
+
   otlphttp/langfuse_tradingagents:
     endpoint: http://langfuse-web:3000/api/public/otel
     headers:
-      Authorization: "${env:LANGFUSE_AUTH_TRADINGAGENTS}"
+      X-Langfuse-Public-Key: ${env:TRADINGAGENTS_PUBLIC_KEY}
+      X-Langfuse-Secret-Key: ${env:TRADINGAGENTS_SECRET_KEY}
       x-langfuse-ingestion-version: "4"
-    timeout: 20s
+    sending_queue:
+      enabled: true
+      num_consumers: 10
+      queue_size: 1000
+      storage: file_storage
+    retry_on_failure:
+      enabled: true
+      initial_interval: 5s
+      max_interval: 30s
+      max_elapsed_time: 300s
+    timeout: 30s
 
 extensions:
   health_check:
     endpoint: 0.0.0.0:13133
+    path: /health
+  file_storage:
+    directory: /var/lib/otelcol/file_storage
+    timeout: 1s
+    compaction:
+      on_start: true
+      directory: /var/lib/otelcol/file_storage/compaction
+      max_transaction_size: 65536
 
 service:
-  extensions: [health_check]
+  extensions: [health_check, file_storage]
   pipelines:
     traces/in:
       receivers: [otlp]
-      processors: [batch]
+      processors: [memory_limiter, transform/redact, batch]
       exporters: [routing]
     traces/chipdeep:
       receivers: [routing]
@@ -66,3 +143,7 @@ service:
     traces/tradingagents:
       receivers: [routing]
       exporters: [otlphttp/langfuse_tradingagents]
+    metrics:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [otlphttp/langfuse_chipdeep, otlphttp/langfuse_tradingagents]
