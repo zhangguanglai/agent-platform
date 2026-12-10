@@ -118,3 +118,9 @@ issue(agent:ready)
 | #47 | #46 | 两个应用各自的 Langfuse 项目（Collector 分流） |
 | #48 | #49 | 补「业务仓通道（backlog 之后）」一节 |
 | #50 | #51 | intake 自动化（poll + watchdog） |
+
+
+## 强制执行
+
+这套流程不是靠记性：工具默认路径、pr-guard CI、分支保护、low_audit.py 审计四层落地，
+规则与补救步骤见 [docs/delivery-flow-guard.md](delivery-flow-guard.md)。

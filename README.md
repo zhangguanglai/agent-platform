@@ -76,6 +76,12 @@ docker exec agentteams-controller sh -c "agt apply -f /tmp/agentteams.yaml"
 见 `AGENTS.md`。要点：不 fork 上游、不提交密钥/数据、一应用一 Team/Consumer/MinIO 前缀/Space、
 Agent 只写 `ai/**`、不自动合并与发布、升级只改 `versions/platform.lock.yaml` 且一次一个平面。
 
+## 交付流程
+
+变更走 `docs/delivery-flow.md` 的标准闭环：Issue → `ai/**` 分支 → 门禁 → PR（`Closes #N`）→ CI 绿 → 人工合并 → 回填。
+它靠四层强制（工具默认路径、`pr-guard` CI、分支保护、`scripts/flow_audit.py` 审计），细节见
+[docs/delivery-flow-guard.md](docs/delivery-flow-guard.md)。
+
 ## 当前状态
 
 见 `HANDOFF.md`；先建立全局坐标的话，读 `docs/architecture.md`。
