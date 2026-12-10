@@ -61,6 +61,11 @@ spec:
       sha256: cfb5ce2a2201424e7656d15a48f00ef6b99b043fcb9809123ac41ece7b9ef7cc
       reason: 重启后上一代进程创建的 execution 无法投递/认领，启动时按 process_id 取消这些外来的 pending 操作
       expiresAt: "2027-03-06"
+    - id: 0013-dsh-system-prompt-literal-braces
+      target: opt/agentteams/dsh/node_modules/@deepseek-ai/dsh-system-prompt/lib/index.js
+      sha256: 5dbfde256cdbf4b8e621b337e1ac5d51267741ab6a68211c8019e02b0242e117
+      reason: 任务正文里出现 {{.Image}} 这类非变量花括号时渲染器抛 malformed prompt variable reference，改为按字面量保留
+      expiresAt: "2027-03-06"
 
   # 四层契约：业务仓与 AgentTeams 资源的 apiVersion 定义
   contracts:
@@ -101,7 +106,7 @@ spec:
     runtime: deepseek-harness
     dshPackage: "@deepseek-ai/dsh@0.1.1-rc.2"
     images:
-      worker: higress-registry.cn-hangzhou.cr.aliyuncs.com/agentteams/agentteams-harness-deepseek:v1.2.9-p20@sha256:3cc50f2706e536e506329b4c27707ec8aaea8c9415f84efec400f96eb54c4282
+      worker: higress-registry.cn-hangzhou.cr.aliyuncs.com/agentteams/agentteams-harness-deepseek:v1.2.9-p21@sha256:17bf1d91791e48c85af0787785eee236fff6b244a92d5c6447dc557d059a9c01
     env:
       AGENTTEAMS_MODEL_MAX_TOKENS: "16384"
       AGENTTEAMS_DSH_TASK_TIMEOUT_SECONDS: "3600"
