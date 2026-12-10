@@ -1,0 +1,32 @@
+name: pr-guard
+
+# Enforces docs/delivery-flow.md for every pull request:
+#   * head branch must be ai/<topic> (bots excepted)
+#   * body must link a real issue (Closes/Fixes/Refs #N)
+# Keep this job required in branch protection so a red guard blocks the merge.
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Linked issue and branch prefix
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          PR_EVENT: ${{ toJSON(github.event.pull_request) }}
+        run: python .github/scripts/check_pr_issue.py
