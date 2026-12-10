@@ -335,6 +335,21 @@ def validate_profile(path: Path, lock: dict, builtin: set[str], report: Report) 
     if tenancy.get("matrixSpace") and tenancy.get("matrixSpace") != spec.get("team"):
         report.warn(f"{where}/profile.yaml", "matrixSpace differs from team name (allowed, but verify Space per app rule)")
 
+    # Team 级 token 配额：每个应用必须有且字段可计算；执行语义见 ADR-0005。
+    quota = tenancy.get("quota")
+    if not isinstance(quota, dict):
+        report.error(f"{where}/profile.yaml", "missing spec.tenancy.quota (Team token quota is required)")
+    else:
+        if quota.get("window") != "24h":
+            report.error(f"{where}/profile.yaml", "tenancy.quota.window must be '24h' (rolling window)")
+        tokens = quota.get("tokens")
+        if isinstance(tokens, bool) or not isinstance(tokens, int) or tokens <= 0:
+            report.error(f"{where}/profile.yaml", "tenancy.quota.tokens must be a positive integer")
+        warn_ratio = quota.get("warnRatio", 0.8)
+        if (isinstance(warn_ratio, bool) or not isinstance(warn_ratio, (int, float))
+                or not 0 < float(warn_ratio) < 1):
+            report.error(f"{where}/profile.yaml", "tenancy.quota.warnRatio must be between 0 and 1 (exclusive)")
+
     repos = normalize_repos(spec, where, report)
     if not repos:
         return None

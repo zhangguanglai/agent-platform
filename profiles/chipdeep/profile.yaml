@@ -25,6 +25,12 @@ spec:
     matrixSpace: chipdeep-squad
     gatewayConsumer: chipdeep-squad
     minioPrefix: chipdeep-squad/
+    # Team 级 token 配额：滚动 24h，intake 派发闸门读取（ADR-0005）。
+    # 基线来自 2026-12 近 7 日峰值（约 33M/日），按 1.5 倍留余量；调整需 owner 确认。
+    quota:
+      window: 24h
+      tokens: 50000000
+      warnRatio: 0.8
 
   leader: chipdeep-lead
   human: chipdeep-owner
