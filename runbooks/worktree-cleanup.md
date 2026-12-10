@@ -37,6 +37,15 @@ python scripts/cleanup_worktrees.py --apply
 - `<name>.txt`：owner / branch / HEAD / `git status --porcelain` / `git diff origin/main`
 - `<name>-untracked/`：未跟踪文件的原样副本
 
+## 按目录清（推荐）
+
+`powershell
+python scripts/cleanup_worktrees.py agent-platform-quota            # dry-run
+python scripts/cleanup_worktrees.py agent-platform-quota --apply    # 归档 + 删除
+`
+
+owner 从 worktree 的 .git 文件里 gitdir: D:/.../<owner>/.git/worktrees/<name> 反解，不用维护清单。
+
 ## 什么时候跑
 
 - PR 合并后（特别是手工组装的那种）。
