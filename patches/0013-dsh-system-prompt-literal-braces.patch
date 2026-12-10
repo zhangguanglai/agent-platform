@@ -1,0 +1,30 @@
+# 0013: 提示词渲染把内容里出现的 {{...}} 当字面量，而不是当成非法变量
+# target: opt/agentteams/dsh/node_modules/@deepseek-ai/dsh-system-prompt/lib/index.js
+# 背景: recon 报告引用了 deploy.sh 里的 {{.Image}}，Leader 原样带进 handoff，
+#       渲染器抛 malformed prompt variable，impl 每一轮 turn 都直接失败。
+diff --git a/opt/agentteams/dsh/node_modules/@deepseek-ai/dsh-system-prompt/lib/index.js b/opt/agentteams/dsh/node_modules/@deepseek-ai/dsh-system-prompt/lib/index.js
+index 7c166a8..956e23b 100644
+--- a/opt/agentteams/dsh/node_modules/@deepseek-ai/dsh-system-prompt/lib/index.js
++++ b/opt/agentteams/dsh/node_modules/@deepseek-ai/dsh-system-prompt/lib/index.js
+@@ -109,13 +109,19 @@ function interpolate(input, variables, kind) {
+ 	for (let open = text.indexOf("{{"); open >= 0; open = text.indexOf("{{", last)) {
+ 		const group = GROUP_AT.exec(text.slice(open));
+ 		if (group === null) {
+-			if (text.indexOf("}}", open + 2) >= 0) throw new Error(`malformed prompt variable reference at "${text.slice(open, open + 16)}…" in ${kind} "${input.name}" (references are complete simple {{name}} groups)`);
++			// 内容里只是出现 {{（例如从仓库引用来的 Go 模板片段）不是提示词变量：按字面量保留。
+ 			result += text.slice(last, open + 2);
+ 			last = open + 2;
+ 			continue;
+ 		}
+ 		const name = group[0].slice(2, -2);
+-		if (!VARIABLE_NAME.test(name)) throw new Error(`malformed prompt variable reference "{{${name}}}" in ${kind} "${input.name}" (variable names match ${String(VARIABLE_NAME)})`);
++		if (!VARIABLE_NAME.test(name)) {
++			// 形如 {{.Image}} 的引用不是提示词变量（变量名不含点号/大写），按字面量保留，
++			// 否则任何把仓库模板片段带进 handoff 的任务都会整轮失败。
++			result += text.slice(last, open + group[0].length);
++			last = open + group[0].length;
++			continue;
++		}
+ 		if (!Object.hasOwn(variables, name)) {
+ 			const known = Object.keys(variables);
+ 			throw new Error(`unknown prompt variable "{{${name}}}" in ${kind} "${input.name}"; registered variables: ${known.length > 0 ? known.join(", ") : "(none)"}`);
