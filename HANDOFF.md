@@ -251,14 +251,6 @@ python scripts/smoke.py
 `api_keys.fast_hashed_secret_key` 与 `.env` secret 不一致时报 `Invalid credentials`；
 `apply` 必须带 `revision` 否则 409；Worker 要 `sleep`→`wake` 重建才拿到 OTEL 变量。
 
-成本（2026-12-09）：Langfuse 是**摄入时**按模型定义计价，`deepseek-flash` 没登记过 → `totalCost`
-恒 0、Cost Dashboard 全空。已按官方**美元**价登记峰价（flash 0.30 / 0.006 / 1.20，pro 1.32 / 0.044 /
-3.96 美元每百万 tokens；谷价减半），历史 2218 条 GENERATION（91 条无 usage）按北京时间分峰谷用
-`backfill_costs.sql` 精确回填 **$2.44**，`unpriced_with_usage=0`。数值与 Langfuse 固定渲染的 `$`
-一致，看板已改名「成本看板（USD）」；脚本见 `observability/tracing/`。
-
-> 用户 2026-12-09 决定最终以**美元**监测 token 成本（人民币口径方案已撤销）。
-
 ---
 
 ---
@@ -644,12 +636,8 @@ python scripts/smoke.py
       **没给 bucket**；controller 的 embedded MinIO（`127.0.0.1:9000`，bucket `agentteams-storage`）一直正常。
     - 处置：补 env 后**重建**容器（重启不生效）：保留 image/network/`127.0.0.1:13000:3000`/卷/restart 策略，
       `--env-file` 注入 `AGENTTEAMS_FS_BUCKET=agentteams-storage`；验证 `prefix=artifacts/` 返回 200 与文件对象。
-    - 防回归（**2026-12-09 复核修正**）：当时写的「smoke.py 新增 `dashboard storage`、runbook §10」
-      实际**没有落库**，main 上两者都不存在，只有运行态容器补了 env。已按标准流程重做：
-      issue **#56** → `ai/dashboard-artifact-bucket` → PR，补 `smoke.py` 的 `dashboard storage` 检查
-      （缺 bucket / 与 controller 不一致直接 FAIL）、`runbooks/incident.md` §10、
-      上游草稿 `docs/upstream-issues/agentteams-05-dashboard-missing-fs-bucket.md`。
-    - 重装 / 重建 Dashboard 必须重放 `AGENTTEAMS_FS_BUCKET`，否则产物页复现为空（installer 缺陷，待上游修）。
+    - 防回归：`scripts/smoke.py` 新增 `dashboard storage` 检查（缺 bucket 或与 controller 不一致直接 FAIL）；
+      操作手册 `runbooks/incident.md` §10。重装 Dashboard 时若沿用旧脚本会复现，根治要上游改 installer。
 
 26. **S-001 端到端跑通（2026-12-06 19:26）：沙箱播种解掉了第 24 条的最后一公里**
     - 新增 `repo_sync.py --exec <exec-id>`：把仓库解包到**该次执行的工作区**
@@ -1213,13 +1201,9 @@ D:\MyWorkspace\Agent-Harness-Learning\plans\
 ```
 39. **intake 自动化上线 + 一次重复登记事故**（2026-12-08）。计划任务 `AgentPlatform intake poll` 注册成功（每 10 分钟，`logs/intake/*.log`）。首次实跑派发 chip-deep#10/#12 各 1 个任务；**trading_agents#35 被重复登记**——原因是我在 rebase 时用 `git stash -u` 把 `tasks/backlog/` 运行时状态一起收走了，dedupe 记录丢失，`--skip-dispatched` 无从判断。重复任务 `task-9af439590970a7f99f31f07b62a487e0` 已取消，`#35` 仍由 `task-45e51d8ab65a77eabb9d56d4f3259924` 承接。教训：**backlog store 是运行时状态，不能进 stash**；已把 `[Console]::OutputEncoding` 写进 poll 脚本修日志乱码。另新增 `docs/upstream-issues/dsh-03-message-not-admitted-after-failed-turn.md`（一次失败 turn 之后会话永久不可用）。`git stash` 里仍留着旧的 dry-run 产物，不要随手 pop。
 
-40. **Leader 会话被「not admitted」粘住（两处触发面，已向上游登记）**（2026-12-08）。chipdeep-lead 先在 09:12Z 因 unknown tool glob 触发，重建容器后仍在 10:15Z 因 	ask plan does not match the admitted handoff 再次触发；两次都以 Message is not admitted for normal inference or tools 收尾并伴随 matrix.poisoned_abandon_failed。已确认的三个事实：清 
-untime/matrix/state.json 的 pending 无效（控制器重放 recovery）；改 
-ooms.<id>.through 游标无效（准入在服务端执行记录）；bridge 的 message_cancel 被服务端以「backfill or verify the room's missing history」拒绝。因此 chip-deep#10/#12 的主任务两次取消（	ask-b8cfd453、	ask-a2b4ec03、	ask-c93fcf75），#35 的 impl 节点则已 completed（i/task-45e5-langfuse、b0177a、14 个离线测试通过）。预防措施已上线：prompts/leader.md + 两个 profile 的 
-unConstraints.leader 禁止 Leader 调用文件系统工具（PR #54），但这是**降低触发概率**，不是修复。
+### 2026-12-10 追加（p21 / 轮换 / 通知丢失）
 
-43. **Intake 派发的 Matrix 429 修复**（2026-12-09）。`matrix_send` 每次发送都重新登录，Synapse `rc_login` 配额耗尽后 `intake.py --pull --apply` 连续 429；现改为缓存 admin token（30 分钟）并按 `Retry-After` 退避重试，`intake.py` 复用同一实现。据此完成 chip-deep #10/#12 重派：新任务 `task-670b6bb8`、`task-516f8bfc` 均被 Leader 规划成 4 节点 DAG 并开始执行。
-
-43. **Intake 429 修复 + 四条任务只停在 artifact 的收口**（2026-12-09）。`matrix_send` 每次重新登录触发 Synapse `rc_login` 配额，`intake.py --pull --apply` 连续 429；已改为缓存 admin token + 按 `Retry-After` 退避，`intake.py` 复用 `smoke_task.matrix_send`（PR #63）。据此完成 chip-deep #8/#9/#10/#11/#12 派发，四条任务（TASK-0007/0008/0009/0010）全部 `completed` 且节点有 artifact，但**没有任何 PR**——流水线在 artifact 处停止。人工补齐：chip-deep PR **#21**（0008 时效哨兵）、**#22**（0010 报告层回归）、**#23**（0009 run summary）、**#24**（0007 质量门禁），均已合入 `main`。本地验证：0010 `pytest tests` 122 passed；0008 16 passed（2 个失败仅因本机磁盘 88.2% 触发 `disk=warn`）；0007 6 passed。教训：产物形态三种并存（patch / diff / 整文件目录），人工收口必然滞后。
-
-44. **`scripts/task_to_pr.py`：任务 → 业务仓 PR 的收口器**（2026-12-09）。补齐第 43 条暴露的缺口：读任务产物（优先 patch）、在 `.tmp/task-to-pr/<task>/worktree` 建一次性 worktree、按 profile 的 `repo.url/localPath` 推 `ai/<app>-<task8>-<slug>` 分支、经 GitHub API 开 PR（body 带 `Closes #N`）。默认 dry-run，`--apply` 才写远端；拒绝非 completed 任务；patch 不能干净应用即失败。触发方式写进 `runbooks/task-to-pr.md`：① 人工 `--apply`（唯一建 PR 的路径）；② `scripts/task_to_pr_poll.ps1` 计划任务每 30 分钟只读巡检（`logs/task-to-pr/*.log`）；③ `closure_watch`/`watch_task` 终态提示后人工收口，不把 `--apply` 串进监控脚本。`--poll` 用 PR body 的 `Closes #N` 去重，只列「已完成但没有 PR」的任务。
+40. **p21：DSH 提示词渲染器把字面量花括号当变量**。任务正文里出现 `{{.Image}}` 这类非变量占位符时，`opt/agentteams/dsh/node_modules/@deepseek-ai/dsh-system-prompt/lib/index.js` 抛 `malformed prompt variable reference`，整轮 turn 失败且会话被围栏。补丁 `patches/0013-dsh-system-prompt-literal-braces.patch` 改为按字面量保留，真变量拼错仍报 `unknown prompt variable`；构建脚本支持多文件 target，Dockerfile 改用 `{{TARGET}}`。实测：p21（`sha256:17bf1d91…`）下 `{{.Image}}` 任务跑满 20 分钟、64 次工具调用；p20 同任务 12 秒内 `turn.failed`。11 个 Worker 已全量滚到 p21，lock 已更新。
+41. **Worker token 续期任务空转 100 分钟，11 个 Worker 全 401**。`\AgentPlatform-RotateWorkerTokens` 一直存在（每 15 分钟、Last Result 0），但旧命令没有 `--force`，团队一有 `in_progress` 就 `skipped-active-task`，于是 token 到期后所有 recovery/claim 都 401。新增 `--busy-floor`（默认 900 秒）：忙团队只在最后 15 分钟才重建；`.cmd` 改为 `--force --threshold 2400 --busy-floor 900 --max-per-run 2`，日志写 `logs/token-rotate/`。`runbooks/rotate-worker-tokens.md` 已同步这次事故。
+42. **Worker 重启后，controller 的 handoff 通知不再送达**。`notifications.assigned.status=queued` 一直不投递，节点停在 `in_progress` 但 Worker 侧零事件：`chipdeep-code-reviewer` 在 `task-516f8bfc…` 的 review 节点就是这样卡住的。临时绕法是向该 Worker 的**私聊房间**发一条消息让它起一轮（任务的房间消息不行）；根因在上游的启动同步把 handoff 事件当成已读。这条已作为 `docs/upstream-issues/dsh-03` 的补充事实。
+43. **TASK-0005 / chip-deep#12 首次全 DAG 闭环**：`task-516f8bfcac79797676cae18bbc3f4224` 的 recon → impl → review + verify 4/4 completed，主任务 `completed / SUCCESS`；平台把它落成 chip-deep PR #25（3 文件、CI 3/3 绿、未合并）。
