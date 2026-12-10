@@ -28,6 +28,7 @@
 | `0010-matrix-bridge-recover-fenced-session.patch` | 同上 | `sessions.load()` 对上一轮被围栏的会话直接 409，整条新消息被挡在门外；改为丢缓存、用新会话继续这一轮 | `v1.2.9-p18` | 2027-03-06 |
 | `0011-matrix-bridge-keep-delivered-reply.patch` | 同上 | 回复已投递后，末尾的 `sessions.load()` 再抛 409 会把成功的回合改判失败；改为记 `matrix.session_cache_fenced` 后正常返回 | `v1.2.9-p18` | 2027-03-06 |
 | `0012-matrix-bridge-clear-foreign-executions.patch` | 同上 | 容器重建后，上一代进程创建的 pending 操作既不能 claim 也不能投递（`worker runtime state changed`）；启动时按 `process_id` 取消这些外来操作，之后新消息才能正常进出 | `v1.2.9-p20` | 2027-03-06 |
+| `0013-dsh-system-prompt-literal-braces.patch` | `opt/agentteams/dsh/node_modules/@deepseek-ai/dsh-system-prompt/lib/index.js` | 任务正文里出现 `{{.Image}}` 这类非变量花括号时，渲染器抛 `malformed prompt variable reference`，整轮 turn 直接失败；改为按字面量保留，真变量拼错仍报 `unknown prompt variable` | `v1.2.9-p21` | 2027-03-06 |
 
 九片补丁按文件名顺序叠加（`scripts/build_patched_image.py` 负责：取上游文件 → 逐片 `git apply`
 → 语法校验 → 断言标记存在 → `docker build`）。锁文件里 `spec.patches` 记录补丁与 `sha256`，

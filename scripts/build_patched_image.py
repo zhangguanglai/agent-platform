@@ -23,6 +23,8 @@ PATCH_DIR = ROOT / "patches"
 IMAGE_DIR = ROOT / "images" / "harness-deepseek-p1"
 CONTEXT = ROOT / ".tmp" / "buildctx"
 TARGET_PATH = "opt/agentteams/scripts/matrix_bridge.py"
+SYSTEM_PROMPT_PATH = "opt/agentteams/dsh/node_modules/@deepseek-ai/dsh-system-prompt/lib/index.js"
+SYSTEM_PROMPT_MARKER = "dsh-system-prompt"
 DEFAULT_BASE = "higress-registry.cn-hangzhou.cr.aliyuncs.com/agentteams/agentteams-harness-deepseek:v1.2.9"
 DEFAULT_TAG = "agentteams-harness-deepseek:v1.2.9-p1"
 
@@ -86,7 +88,7 @@ def patches() -> list[Path]:
     return found
 
 
-def apply_patch(report: Report, orig: Path, patched: Path) -> bool:
+def apply_patch(report: Report, orig: Path, patched: Path, selected: list[Path] | None = None) -> bool:
     work = CONTEXT / "src"
     force_rmtree(work)
     target = work / TARGET_PATH
@@ -96,7 +98,7 @@ def apply_patch(report: Report, orig: Path, patched: Path) -> bool:
     for cmd in (["git", "init", "-q"], ["git", "add", "-A"],
                 ["git", "-c", "user.email=a@b", "-c", "user.name=a", "commit", "-q", "-m", "base"]):
         run(cmd, cwd=str(work))
-    for patch in patches():
+    for patch in (selected if selected is not None else patches()):
         res = run(["git", "apply", "--unsafe-paths", "-p1", str(patch)], cwd=str(work))
         if res.returncode != 0:
             report.fail(f"git apply {patch.name}: {text_of(res.stderr).strip()[:300]}")
@@ -124,6 +126,59 @@ def contains_fix(patched: Path) -> bool:
             and 'for source in ordered:' in text)
 
 
+def split_targets(names: list[Path]) -> tuple[list[Path], list[Path]]:
+    """补丁按文件名分流：带 dsh-system-prompt 的给渲染器，其余给 matrix_bridge。"""
+    bridge: list[Path] = []
+    prompt: list[Path] = []
+    for patch in names:
+        (prompt if SYSTEM_PROMPT_MARKER in patch.name else bridge).append(patch)
+    return bridge, prompt
+
+
+def extract_file(report: Report, base: str, rel: str, out: Path, label: str) -> bool:
+    res = run(["docker", "run", "--rm", "--entrypoint", "cat", base, "/" + rel])
+    if res.returncode != 0 or not res.stdout:
+        report.fail(f"read {rel} from {base}: {text_of(res.stderr).strip()[:200]}")
+        return False
+    out.write_text(text_of(res.stdout).replace("\r\n", "\n"), encoding="utf-8", newline="\n")
+    report.ok(f"{label} {len(text_of(res.stdout))} bytes from {base}")
+    return True
+
+
+def apply_patches(report: Report, orig: Path, rel: str, patches: list[Path], out: Path) -> bool:
+    work = CONTEXT / ("src-" + rel.replace("/", "_"))
+    force_rmtree(work)
+    target = work / rel
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(orig.read_text(encoding="utf-8").replace("\r\n", "\n"), encoding="utf-8")
+    for cmd in (["git", "init", "-q"], ["git", "add", "-A"],
+                ["git", "-c", "user.email=a@b", "-c", "user.name=a", "commit", "-q", "-m", "base"]):
+        run(cmd, cwd=str(work))
+    for patch in patches:
+        res = run(["git", "apply", "--unsafe-paths", "-p1", str(patch)], cwd=str(work))
+        if res.returncode != 0:
+            report.fail(f"git apply {patch.name}: {text_of(res.stderr).strip()[:300]}")
+            return False
+        report.ok(f"applied {patch.name}")
+    out.write_text(target.read_text(encoding="utf-8"), encoding="utf-8", newline="\n")
+    return True
+
+
+def node_syntax(report: Report, base: str, file: Path) -> bool:
+    res = run(["docker", "run", "--rm", "-v", f"{file.parent}:/ctx:ro", base, "node", "--check", f"/ctx/{file.name}"])
+    if res.returncode != 0:
+        report.fail(f"node --check: {text_of(res.stderr).strip()[:300]}")
+        return False
+    report.ok("node --check ok")
+    return True
+
+
+def contains_prompt_fix(file: Path) -> bool:
+    text = file.read_text(encoding="utf-8")
+    return "malformed prompt variable reference at" not in text and "按字面量保留" in text
+
+
+
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--base", default=DEFAULT_BASE)
@@ -139,10 +194,11 @@ def main(argv: list[str]) -> int:
     orig = CONTEXT / "matrix_bridge.orig.py"
     patched = CONTEXT / "matrix_bridge.py"
 
-    print(f"base {args.base}")
+    bridge_patches, prompt_patches = split_targets(patches())
+    print(f"base {args.base}  (bridge patches {len(bridge_patches)}, renderer patches {len(prompt_patches)})")
     if not extract_base(report, args.base, orig):
         return 1
-    if not apply_patch(report, orig, patched):
+    if not apply_patch(report, orig, patched, bridge_patches):
         return 1
     if not syntax(report, patched):
         return 1
@@ -150,6 +206,18 @@ def main(argv: list[str]) -> int:
         report.fail("patched file does not contain the verify branch")
         return 1
     report.ok("verify branch present")
+
+    prompt_orig = CONTEXT / "index.orig.js"
+    prompt_patched = CONTEXT / "index.js"
+    if prompt_patches:
+        if not extract_file(report, args.base, SYSTEM_PROMPT_PATH, prompt_orig, "prompt renderer"):
+            return 1
+        if not apply_patches(report, prompt_orig, SYSTEM_PROMPT_PATH, prompt_patches, prompt_patched):
+            return 1
+        if not contains_prompt_fix(prompt_patched):
+            report.fail("patched renderer does not contain the literal-braces branch")
+            return 1
+        report.ok("renderer literal-braces branch present")
 
     if args.check:
         print(f"RESULT: {'OK' if report.errors == 0 else 'FAILED'} (check only)")

@@ -147,6 +147,12 @@ def main() -> int:
     parser.add_argument("--workers", nargs="*", help="limit to these worker names")
     parser.add_argument("--max-per-run", type=int, default=2, help="cap on recreations per run (default 2)")
     parser.add_argument("--force", action="store_true", help="recreate even when the team has an in_progress task")
+    parser.add_argument(
+        "--busy-floor",
+        type=int,
+        default=900,
+        help="with --force, still defer a busy team until this many seconds remain (default 900)",
+    )
     parser.add_argument("--output", help="write the JSON report here instead of stdout only")
     args = parser.parse_args()
 
@@ -176,6 +182,9 @@ def main() -> int:
         }
         report["workers"].append(row)
         if remaining > args.threshold:
+            continue
+        if team_has_active_task(team) and remaining > args.busy_floor:
+            row["action"] = "deferred-active-task"
             continue
         if not args.force and team_has_active_task(team):
             row["action"] = "skipped-active-task"

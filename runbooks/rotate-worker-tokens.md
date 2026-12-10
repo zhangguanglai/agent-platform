@@ -34,29 +34,32 @@ python scripts/rotate_worker_tokens.py --apply --workers chipdeep-lead
 |:--|:--|
 | `exp` / `remaining_s` | token 到期时间与剩余秒数 |
 | `state` | `fresh` / `expiring` / `expired` |
-| `action` | `would-refresh` / `refreshed` / `skipped-active-task` |
+| `action` | `would-refresh` / `refreshed` / `deferred-active-task` / `skipped-active-task` |
 
 安全阀：
 
 - 默认 dry-run，只有 `--apply` 才会重建容器；
-- 团队有 `in_progress` 任务时跳过（重建会中断在跑的会话），需要时加 `--force`；
+- 团队有 `in_progress` 任务时：`--force` 下仍会等到剩余不足 `--busy-floor`（默认 900 秒）才重建，先把在跑的会话让完；不加 `--force` 则整体跳过；
 - 只重新签 token，不碰任务数据、不碰业务仓库；
 - 只打印 `exp`，不打印 token 内容。
 
 ## 调度
 
-Windows 计划任务，每 15 分钟一次：
+计划任务 `AgentPlatform-RotateWorkerTokens`，每 15 分钟执行 `scripts/rotate_worker_tokens.cmd`（用 `.cmd` 包一层，避免 Task Scheduler 解析嵌套引号）：
+
+```cmd
+python scripts\rotate_worker_tokens.py --apply --force --threshold 2400 --busy-floor 900 --max-per-run 2 --output logs\token-rotate\last.json >> logs\token-rotate\token-rotation.log 2>&1
+```
 
 ```powershell
-schtasks /Create /TN "AgentPlatform-RotateWorkerTokens" /SC MINUTE /MO 15 /F ^
-  /TR "powershell -NoProfile -ExecutionPolicy Bypass -Command \"cd D:\MyWorkspace\agent-platform; python scripts\rotate_worker_tokens.py --apply --threshold 900 --max-per-run 2 --output .tmp\token-rotation-last.json | Out-Null\""
-
 schtasks /Query /TN "AgentPlatform-RotateWorkerTokens" /V /FO LIST
 schtasks /Run   /TN "AgentPlatform-RotateWorkerTokens"
 schtasks /Delete /TN "AgentPlatform-RotateWorkerTokens" /F
 ```
 
-日志看 `.tmp\token-rotation-last.json`；`applied[].ok=true` 且 `exp_after > exp_before` 才算刷新成功。
+日志看 `logs\token-rotate\last.json`（`applied[].ok=true` 且 `exp_after > exp_before` 才算刷新成功）和 `logs\token-rotate\token-rotation.log`。
+
+> 2026-12-10 实测：任务确实存在且每 15 分钟在跑，但旧命令没有 `--force`，团队一有 `in_progress` 就全被 `skipped-active-task`，100 分钟后 token 过期、11 个 Worker 全部 401。现在默认 `--force --threshold 2400`，靠 `--busy-floor` 避免打断短任务。
 
 ## 判据
 
