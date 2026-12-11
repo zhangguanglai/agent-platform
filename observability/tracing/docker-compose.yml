@@ -128,18 +128,19 @@ services:
       # langfuse OTLP 入口要完整的 `Authorization: Basic <base64(pk:sk)>` 头。
       CHIPDEEP_AUTHORIZATION: ${LANGFUSE_AUTH_CHIPDEEP:?set LANGFUSE_AUTH_CHIPDEEP in .env}
       TRADINGAGENTS_AUTHORIZATION: ${LANGFUSE_AUTH_TRADINGAGENTS:?set LANGFUSE_AUTH_TRADINGAGENTS in .env}
+      # 平台级 trace 属性（Collector 的 transform/lf_defaults 读取），用于在 Langfuse
+      # 里按「哪一版平台 / 哪个环境」过滤。升级平台时改这里并重启 collector。
+      PLATFORM_RELEASE: ${PLATFORM_RELEASE:-platform-local}
+      TRACING_ENVIRONMENT: ${TRACING_ENVIRONMENT:-local}
     depends_on:
       langfuse-web:
         condition: service_started
     ports:
       - "127.0.0.1:4318:4318"
       - "127.0.0.1:13133:13133"
-    healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:13133/health"]
-      interval: 10s
-      timeout: 5s
-      retries: 3
-      start_period: 10s
+    # 不配 healthcheck：otelcol-contrib 是 distroless 镜像，没有 sh/wget，容器内
+    # 健康检查必然 exit -1（曾因此显示 unhealthy 2535 次）。健康状态由宿主
+    # `curl http://127.0.0.1:13133/health` 与 scripts/langfuse_audit.py 判定。
     restart: unless-stopped
 
   langfuse-web:
