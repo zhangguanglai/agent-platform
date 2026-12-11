@@ -141,8 +141,13 @@ def main() -> int:
                 "(docs/delivery-flow.md 第 2 步)"
             )
 
+    # Bots (dependabot/renovate) never start from an issue: their branch name
+    # and body are generated. Skipping both rules for them keeps dependency
+    # PRs green without weakening the rule for humans and agents.
     refs, dead_refs = find_refs(body)
-    if not refs:
+    if author in BOT_AUTHORS:
+        print(f"pr-guard: {author} is a dependency bot; skipping branch/issue rules")
+    elif not refs:
         if dead_refs:
             problems.append(
                 "closing keyword is only inside code (inline `code` or a fence); "
