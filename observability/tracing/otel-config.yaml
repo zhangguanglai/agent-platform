@@ -54,6 +54,17 @@ processors:
           - replace_pattern(attributes["gen_ai.input"], "Bearer [a-zA-Z0-9._-]+", "Bearer [REDACTED]")
           - replace_pattern(attributes["gen_ai.output"], "Bearer [a-zA-Z0-9._-]+", "Bearer [REDACTED]")
 
+  # 平台级 trace 属性：Langfuse v4 从 span 属性读 release / environment，而 DSH 只发
+  # `agentteams.*`（见 docs/langfuse-otel-attribute-map.md）。这里做一层「补缺不覆盖」：
+  # 上游将来自己发 `langfuse.*` 时以它为准。
+  transform/lf_defaults:
+    error_mode: ignore
+    trace_statements:
+      - context: span
+        statements:
+          - set(attributes["langfuse.release"], "${env:PLATFORM_RELEASE}") where attributes["langfuse.release"] == nil
+          - set(attributes["langfuse.environment"], "${env:TRACING_ENVIRONMENT}") where attributes["langfuse.environment"] == nil
+
   batch:
     send_batch_size: 256
     send_batch_max_size: 512
@@ -131,7 +142,7 @@ service:
   pipelines:
     traces/in:
       receivers: [otlp]
-      processors: [memory_limiter, transform/redact, batch]
+      processors: [memory_limiter, transform/redact, transform/lf_defaults, batch]
       exporters: [routing]
     traces/chipdeep:
       receivers: [routing]
