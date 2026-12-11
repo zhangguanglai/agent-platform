@@ -286,7 +286,9 @@ docker compose --env-file .env down -v     # 连数据一起删
 默认管线（未知应用只进 debug，不落任何业务项目）；鉴权回到 `.env` 的 `LANGFUSE_AUTH_*`
 （含 `Basic ` 前缀的完整头），compose 原样映射为 `CHIPDEEP_AUTHORIZATION` /
 `TRADINGAGENTS_AUTHORIZATION`；`file_storage` 加 `create_directory`，Collector 以 root 运行
-（否则建不了队列目录）；发布 `127.0.0.1:13133` 供健康检查。
+（否则建不了队列目录）；发布 `127.0.0.1:13133` 供健康检查。**不要再给 Collector 配
+`healthcheck`**：官方镜像是 distroless，没有 `sh`/`wget`，容器内探针必然 `exit -1`（曾因此
+显示 `unhealthy` 2535 次）；健康状态用宿主的 `curl` 与 `scripts/langfuse_audit.py` 判定。
 
 **验证（2026-12-11 12:08 +08）**：
 
@@ -298,9 +300,23 @@ python scripts/chat_probe.py tradingagents-lead "…" 90       # trading-agents 
 python scripts/langfuse_audit.py --hours 1                   # Collector UP，无跨项目标签矛盾
 ```
 
+**平台级属性（2026-12-11 补）**：DSH 只发 `agentteams.*`，Langfuse 的 `release` /
+`environment` 需要 `langfuse.*` 属性，所以 Collector 加了一层 `transform/lf_defaults`
+「补缺不覆盖」：
+
+```powershell
+# .env
+PLATFORM_RELEASE=platform-2026.12.06.2   # 跟 versions/platform.lock.yaml 的 revision 对齐
+TRACING_ENVIRONMENT=local                # local / staging / prod
+docker compose up -d --no-deps otel-collector
+```
+
+验证：发一条探针 span，读数应为 `release=platform-…`、`environment=local`。完整映射表与
+「哪些字段根本不在 OTLP 语义里」见 `docs/langfuse-otel-attribute-map.md`。
+
 **回归防线**：`python scripts/langfuse_audit.py --strict` 把「Collector 不在跑」「项目间标签
 矛盾」「某项目 24h 内零 Worker」判成非零退出，可挂到 schtasks / CI。
 
-**仍未解决（见 `docs/langfuse-audit-2026-12-10.md` §4）**：trace 空名、无 `externalId`/
-`version`、TA 3 个开发 Worker 无数据、历史 28 条错账 trace — 需要改 Controller/DSH 侧
-的属性注入，不在本目录范围内。
+**仍未解决（见 `docs/langfuse-audit-2026-12-10.md` §4 与属性映射表）**：`version` 无来源、
+`externalId` 无 OTLP 映射（实测 4 种候选属性都不生效）、trace 级 input/output 为 v4 设计限制、
+TA 3 个开发 Worker 尚未跑过任务（无数据是正常的，不是断流）。

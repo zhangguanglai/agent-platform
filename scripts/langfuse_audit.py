@@ -95,6 +95,7 @@ def audit(hours: int) -> dict:
         nameless = [t for t in traces if not (t.get("name") or "").strip()]
         no_ext = [t for t in traces if not t.get("externalId")]
         no_ver = [t for t in traces if not t.get("version")]
+        no_rel = [t for t in traces if not t.get("release")]
         cost = sum(float(t.get("totalCost") or 0) for t in traces)
         # 只把「标签与项目明确矛盾」算作错账；历史 trace 缺 team 标签不算，
         # 否则会把路由上线前的旧数据一直报成泄漏。
@@ -114,6 +115,7 @@ def audit(hours: int) -> dict:
             "nameless": len(nameless),
             "missing_external_id": len(no_ext),
             "missing_version": len(no_ver),
+            "missing_release": len(no_rel),
             "cross_project_leak": len(leaked),
             "workers": dict(worker_ids.most_common()),
         }
@@ -140,10 +142,11 @@ def render(report: dict) -> None:
     collector = report["collector"]
     print(f"Collector     : {'UP' if collector.get('up') else 'DOWN ' + str(collector.get('error', ''))}")
     print(f"Window        : last {report['window_hours']}h")
-    print("\nProject        traces   cost($)  nameless  no-ext  no-ver  leak")
+    print("\nProject        traces   cost($)  nameless  no-ext  no-ver  no-rel  leak")
     for project, info in report["projects"].items():
         print(f"{project:<14} {info['traces']:>6}  {info['cost_usd']:>8}  {info['nameless']:>8}  "
-              f"{info['missing_external_id']:>6}  {info['missing_version']:>6}  {info['cross_project_leak']:>4}")
+              f"{info['missing_external_id']:>6}  {info['missing_version']:>6}  "
+              f"{info['missing_release']:>6}  {info['cross_project_leak']:>4}")
     print("\nWorker coverage:")
     for project, info in report["coverage"].items():
         print(f"  {project:<14} {len(info['expected']) - len(info['missing'])}/{len(info['expected'])} "
