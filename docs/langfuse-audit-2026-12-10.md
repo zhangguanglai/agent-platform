@@ -256,3 +256,55 @@ Collector 崩溃重启 147 次；即使修好 unmarshal，鉴权头改成 `X-Lan
 TA 3 个开发 Worker 无 trace、28 条历史 TA 错账 trace 未迁移、无 scores/datasets、无预算告警。
 这些需要 Controller/DSH 注入属性（`task_id`/`version`/`externalId`）与业务侧评分回写，
 列为下一轮 P0/P1。
+
+## 7. 差距与实施规划（2026-12-11 晚复核）
+
+### 7.1 目标 vs 现状
+
+| 能力 | 目标 | 证据 | 判定 |
+|:--|:--|:--|:--|
+| 多项目隔离 | 每应用一个 Langfuse 项目，互不串 | 路由白名单 + `traces/quarantine`；两个 Lead 的真实 turn 各落对项目（04:08/04:09Z） | ✅ |
+| 鉴权 | Collector → Langfuse 稳定 | `Authorization: Basic <b64>`；X-Langfuse-* 401 已排除；Collector Up | ✅ |
+| token / 成本归因 | 精确到模型与工具调用 | observation 级 `GENERATION` 带 `gen_ai.request.model=deepseek-flash`、usage、`calculatedTotalCost`；`TOOL` 级 `bash`/`write`/`read` 独立 span | ✅ |
+| 平台 / 环境维度 | 可按平台版本与环境过滤 | 本次补 `langfuse.release` / `langfuse.environment`（PR #91），探针验证通过 | ✅ |
+| 三面排障 | trace + 日志 + 业务证据 | trace 含 session/turn/room/team 元数据；Collector 有 quarantine debug；**业务证据（任务房间、证据文件）与 trace 没有直连** | ⚠️ 部分 |
+| 版本 / 外部 ID | 可按业务版本、任务号检索 | `version` 无来源；`externalId` 无 OTLP 映射（四种候选实测均 null） | ❌ 待上游 |
+
+### 7.2 差距清单
+
+P0（阻断）：无。链路已通，双项目有真实数据。
+
+P1（影响可用性，需 Controller/DSH 或 SDK 侧）：
+1. `version` 无来源 —— 业务仓版本（如 chip-deep 的 git describe）上不了 trace。
+2. `externalId` 无 OTLP 映射 —— 无法用任务号 / PR 号反查 trace，只能靠 metadata 里的
+   `agentteams.turn.id` 手工对照。
+3. 失败 turn 的可观测性未定义 —— 失败时 trace 是否完整、能否与任务状态机对上，没有断言。
+
+P2（体验与治理）：
+4. trace 级 `input`/`output` 为空（Langfuse v4 对 trace 级 IO 的设计变化，属预期）。
+5. 28 条历史 TA 错账 trace、5 条空名 trace 未清理（历史数据，不影响新数据）。
+6. `traces/quarantine` 只打本地日志，没有留存窗口，新应用/改名造成的错配只能当场发现。
+
+### 7.3 下一步（三阶段）
+
+**阶段一（本周，做完即可用）**
+- 合 PR #91；`langfuse_audit.py --strict` 挂每日 schtasks（与 Worker token 轮换同批）。
+- 在 Langfuse 建两个 dashboard：按 `release`/`environment` 过滤的「每日 token 与成本」、
+  「各 Worker 最近 24h trace 数」（覆盖 `worker coverage` 缺口）。
+
+**阶段二（下一轮，属性注入）**
+- DSH 补丁：在 span 上加 `langfuse.version`（取业务仓版本，环境变量注入）与
+  `langfuse.trace.metadata.task_id`（已有 `agentteams.turn.id`，复制即可）。
+- `externalId`：等上游支持 OTLP 映射，或在 SDK 侧写；期间用 metadata 关联。
+- `traces/quarantine` 改成 `file` exporter 保留 7 天，便于事后追查错配。
+
+**阶段三（平台化）**
+- trace ↔ 任务 ↔ PR 交叉链接：打开任务看板能从 task 跳到 trace，反之亦然。
+- 失败 turn 的 trace 断言进 `smoke_task.py`（失败场景也必须有完整 trace 与终态）。
+
+### 7.4 验收口径
+
+- `langfuse_audit.py --hours 24`：Collector UP、两项目 `leak=0`、`no-rel` 仅剩历史 trace。
+- 任一 Worker 跑一个真实任务后，其 trace 的 `release`/`environment` 非空、`sessionId` 与
+  任务房间一致、observation 里 generation 有 model/usage/cost。
+- `render.py --check` + `pr-guard` + `static` 全绿。
