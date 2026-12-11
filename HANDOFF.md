@@ -844,6 +844,9 @@ L2（补丁）只给 `prepare-skills` 竞态与「跳过分支加一行 trace」
 
 38. **`agent:ready` 没有触发器**（2026-12-08）。核查结论：`intake.py` 是人工 CLI，`.github/workflows` 只跑门禁，controller 不轮询 GitHub，计划任务里也没有 intake 条目——标签本身不唤醒任何进程。本轮新增 `scripts/intake_poll.ps1`（两仓轮询 + `--skip-dispatched` 防重复派发）、`scripts/dispatch_watch.py`（发现 planned/无 room/无子节点的卡单并唤醒归属 Worker，退出码 3 供告警）、`runbooks/intake-automation.md`（为什么手动、怎么挂 schtasks、已知上游缺口）。
 
+48. **合并不自动关 issue：closing 关键字被反引号包住（2026-12-11 修复门禁）**。PR #89/#91 合并后 #88/#90 仍 open：两个 body 的首行分别是 `` `Closes #88`：… `` 与 `` `Closes #90`：… ``，关键字只出现在行内代码里，GitHub 的 closing keyword 解析会跳过代码块与行内代码，所以合并没有触发关闭；`pr-guard` 的正则直接在原文上匹配，把这类写法放行了。已给 #88/#90 各发说明评论并手工置 `state=closed, state_reason=completed`。防复发四件事：① `check_pr_issue.py` 先剥离围栏与行内代码再匹配，没有正文引用但有代码引用时报「closing keyword is only inside code (inline `code` or a fence); GitHub ignores it…」并给出改法；② 新增 `--selftest`（6 个纯逻辑用例，不联网），`pr-guard.yml` 在真正检查前先跑它；③ `scripts/flow_audit.py` 同步改造，并对「merged but linked #N is still open」报违规，作为合并后的兜底（这次就是靠人工发现的，以后靠脚本）；④ `docs/delivery-flow-guard.md` 写明「关键字不能写进反引号/代码块」，并把审计层补上 merged-but-open 这条。闭环：issue #92 → `ai/pr-guard-code-span` → PR #93（`Closes #92`）。
+
+
 ### 6.2 业务层
 
 1. `chip-deep` 是已冻结的观察工具，**不要**让 Agent 新增因子、改 `base_stars`、改策略结论。

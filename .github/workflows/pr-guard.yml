@@ -50,6 +50,9 @@ jobs:
             echo "GUARD_PATH=$RUNNER_TEMP/check_pr_issue.py" >> "$GITHUB_ENV"
           fi
 
+      - name: Guard logic self-test
+        run: python "$GUARD_PATH" --selftest
+
       - name: Linked issue and branch prefix
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

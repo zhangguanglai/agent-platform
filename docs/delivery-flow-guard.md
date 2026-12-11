@@ -24,8 +24,10 @@
 [.github/scripts/check_pr_issue.py](../.github/scripts/check_pr_issue.py)，三条硬规则：
 
 1. head 分支必须是 `ai/<topic>`（`dependabot/*`、`release/*` 与 bot 提交除外）；
-2. PR body 必须出现 `Closes #N` / `Fixes #N` / `Refs #N`；
+2. PR body 必须出现 `Closes #N` / `Fixes #N` / `Refs #N`，且**不能写在反引号或代码块里**——GitHub 解析 closing keyword 时会跳过代码，写成 `` `Closes #88` `` 看着对，合并后 issue 永远不会关；
 3. 每个被引用的编号必须是**真实 issue**（不能指向 PR、不能不存在）。
+
+脚本自带 `--selftest`（6 个纯逻辑用例，不联网），CI 里在真正检查前先跑一遍，防止有人改坏正则。
 
 任何一条不满足 → job 失败，并在 PR 上留 `::error::` 注释说明违反了 delivery-flow 的第几步。
 
@@ -46,7 +48,8 @@
 
 ## 第 4 层：审计层（事后能查出来）
 
-- `python scripts/flow_audit.py --limit 30` 拉最近 30 个 PR，逐条检查「有没有引用 issue、issue 是否真实、分支前缀是否合规」，有违规则退出码 1。
+- `python scripts/flow_audit.py --limit 30` 拉最近 30 个 PR，逐条检查「有没有引用 issue、issue 是否真实、关键字是否只在代码里、分支前缀是否合规」，有违规则退出码 1。
+- 它还会查**已合并但关联 issue 仍 open** 的 PR —— 这正是 2026-12-11 抓到 #88/#90 的兜底（closing 关键字被反引号包住，合并没有触发关闭）。
 - 建议接进每周巡检（与 `token-rotation` 同级），或发布前必跑。
 - 违规记录写进 `HANDOFF.md` §6.1：谁、哪个 PR、怎么补的。
 

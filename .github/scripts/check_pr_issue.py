@@ -4,10 +4,18 @@ Rules (deliberately strict, no exceptions for humans):
 
 1. The head branch must look like `ai/<topic>` (or a bot branch).
 2. The body must reference an issue: `Closes #12`, `Fixes #12`, `Refs #12` ...
+   The reference must be **outside** fenced code blocks and inline code.
+   GitHub ignores closing keywords inside code, so `` `Closes #12` `` looks
+   correct in review but never closes the issue (this happened twice on
+   2026-12-11: PRs #89/#91 merged, issues #88/#90 stayed open).
 3. Every referenced number must be a real issue (not a PR) in this repository.
 
 The workflow passes the pull request payload through `PR_EVENT` as JSON so
 multiline bodies survive untouched.
+
+Local dry run of the pure logic (no network, no GITHUB_REPOSITORY needed):
+
+    python .github/scripts/check_pr_issue.py --selftest
 """
 
 from __future__ import annotations
@@ -21,7 +29,6 @@ import urllib.request
 from typing import Any
 
 API = os.environ.get("GITHUB_API_URL") or "https://api.github.com"
-REPO = os.environ["GITHUB_REPOSITORY"]
 TOKEN = os.environ.get("GITHUB_TOKEN", "")
 
 BOT_AUTHORS = {"dependabot[bot]", "renovate[bot]", "github-actions[bot]"}
@@ -30,6 +37,38 @@ ISSUE_REF = re.compile(
     r"\b(?:closes|close|closed|fixes|fix|fixed|resolves|resolve|resolved|refs|ref)\s+#(\d+)\b",
     re.IGNORECASE,
 )
+FENCE = re.compile(r"(?ms)^[ \t]*(?:```|~~~).*?^[ \t]*(?:```|~~~)[ \t]*$")
+INLINE_CODE = re.compile(r"`[^`\n]*`")
+
+
+def repo_slug() -> str:
+    return os.environ["GITHUB_REPOSITORY"]
+
+
+def split_code(body: str) -> tuple[str, str]:
+    """Return (text outside code, text inside code blocks/inline code)."""
+    removed: list[str] = []
+
+    def drop_fence(match: re.Match[str]) -> str:
+        removed.append(match.group(0))
+        return "\n" * match.group(0).count("\n")
+
+    outside = FENCE.sub(drop_fence, body)
+
+    def drop_inline(match: re.Match[str]) -> str:
+        removed.append(match.group(0))
+        return " "
+
+    outside = INLINE_CODE.sub(drop_inline, outside)
+    return outside, "\n".join(removed)
+
+
+def find_refs(body: str) -> tuple[list[int], list[int]]:
+    """(refs that GitHub will act on, refs that are only inside code)."""
+    outside, inside = split_code(body)
+    live = sorted({int(n) for n in ISSUE_REF.findall(outside)})
+    dead = sorted({int(n) for n in ISSUE_REF.findall(inside)})
+    return live, dead
 
 
 def error(message: str) -> None:
@@ -39,7 +78,7 @@ def error(message: str) -> None:
 
 def fetch_issue(number: int) -> dict[str, Any] | None:
     request = urllib.request.Request(
-        f"{API}/repos/{REPO}/issues/{number}",
+        f"{API}/repos/{repo_slug()}/issues/{number}",
         headers={
             "Authorization": f"Bearer {TOKEN}",
             "Accept": "application/vnd.github+json",
@@ -58,7 +97,29 @@ def fetch_issue(number: int) -> dict[str, Any] | None:
         return {"state": "unknown", "title": "unreachable"}
 
 
+def selftest() -> int:
+    cases = [
+        ("inline code only", "`Closes #88`", [], [88]),
+        ("plain line", "## 背景\nCloses #3 and Refs #4", [3, 4], []),
+        ("fence only", "```\nCloses #9\n```", [], [9]),
+        ("outside plus fence", "Refs #4\n```\nCloses #9\n```", [4], [9]),
+        ("outside plus inline", "Closes #3\n`Refs #4`", [3], [4]),
+        ("inline mention twice", "见 `` `Closes #90` `` 的写法", [], [90]),
+    ]
+    failed = 0
+    for name, body, want_live, want_dead in cases:
+        live, dead = find_refs(body)
+        ok = live == want_live and dead == want_dead
+        print(f"  [{'ok' if ok else 'FAIL'}]  {name}: live={live} dead={dead}")
+        failed += 0 if ok else 1
+    print("SELFTEST", "PASS" if not failed else f"FAIL ({failed})")
+    return 0 if not failed else 1
+
+
 def main() -> int:
+    if "--selftest" in sys.argv[1:]:
+        return selftest()
+
     raw = os.environ.get("PR_EVENT") or "{}"
     pull = json.loads(raw) or {}
     if not pull:
@@ -80,12 +141,20 @@ def main() -> int:
                 "(docs/delivery-flow.md 第 2 步)"
             )
 
-    refs = sorted({int(match) for match in ISSUE_REF.findall(body)})
+    refs, dead_refs = find_refs(body)
     if not refs:
-        problems.append(
-            "PR body has no `Closes #N` / `Fixes #N` / `Refs #N` line "
-            "(docs/delivery-flow.md 第 5 步)"
-        )
+        if dead_refs:
+            problems.append(
+                "closing keyword is only inside code (inline `code` or a fence); "
+                "GitHub ignores it, so the issue will never close. Remove the "
+                f"backticks/fence from e.g. `Closes #{dead_refs[0]}` "
+                "(docs/delivery-flow.md 第 5 步)"
+            )
+        else:
+            problems.append(
+                "PR body has no `Closes #N` / `Fixes #N` / `Refs #N` line "
+                "(docs/delivery-flow.md 第 5 步)"
+            )
 
     checked: list[str] = []
     for ref in refs:
@@ -94,7 +163,7 @@ def main() -> int:
             continue
         issue = fetch_issue(ref)
         if issue is None:
-            problems.append(f"`#{ref}` does not exist in {REPO}")
+            problems.append(f"`#{ref}` does not exist in {repo_slug()}")
             continue
         if "pull_request" in issue:
             problems.append(f"`#{ref}` is a pull request; link a real issue instead")
