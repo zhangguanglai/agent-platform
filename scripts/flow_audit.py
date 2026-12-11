@@ -3,8 +3,11 @@
 Checks every PR in the last `--limit` pull requests of one or more repos:
 
 * head branch starts with `ai/` (bots and `dependabot/*`, `release/*` excepted);
-* body links at least one issue (`Closes/Fixes/Refs #N`);
-* each linked number is a real issue, not a pull request.
+* body links at least one issue (`Closes/Fixes/Refs #N`), and the keyword must not
+  sit inside inline code / a fence (GitHub ignores those, so the issue never closes);
+* each linked number is a real issue, not a pull request;
+* a merged PR whose linked issue is still open (closing keyword ignored, or closed
+  manually later) — the post-merge safety net that caught #88/#90.
 
 Exit code 1 when anything is off, so it can run as a scheduled check.
 Reads the token from the `github_pat` environment variable.
@@ -38,6 +41,26 @@ ISSUE_REF = re.compile(
 )
 DEFAULT_REPOS = ["zhangguanglai/agent-platform", "zhangguanglai/chip-deep",
                  "zhangguanglai/trading_agents"]
+
+# Keep in sync with .github/scripts/check_pr_issue.py (that copy must stay
+# standalone because business repos download it as a single file).
+FENCE = re.compile(r"(?ms)^[ \t]*(?:```|~~~).*?^[ \t]*(?:```|~~~)[ \t]*$")
+INLINE_CODE = re.compile(r"`[^`\n]*`")
+
+
+def find_refs(body: str) -> tuple[list[int], list[int]]:
+    """(refs GitHub will act on, refs that are only inside code)."""
+    removed: list[str] = []
+
+    def drop_fence(match: re.Match[str]) -> str:
+        removed.append(match.group(0))
+        return "\n" * match.group(0).count("\n")
+
+    outside = FENCE.sub(drop_fence, body)
+    outside = INLINE_CODE.sub(lambda m: (removed.append(m.group(0)), " ")[1], outside)
+    live = sorted({int(n) for n in ISSUE_REF.findall(outside)})
+    dead = sorted({int(n) for n in ISSUE_REF.findall("\n".join(removed))})
+    return live, dead
 
 
 def api(path: str) -> Any:
@@ -81,13 +104,19 @@ def audit_repo(slug: str, limit: int) -> list[dict[str, Any]]:
         author = ((pull.get("user") or {}).get("login") or "").lower()
         head = ((pull.get("head") or {}).get("ref") or "")
         body = pull.get("body") or ""
-        refs = sorted({int(match) for match in ISSUE_REF.findall(body)})
+        refs, dead_refs = find_refs(body)
         problems: list[str] = []
 
         if author not in BOT_AUTHORS and not BRANCH_PREFIX.match(head):
             problems.append(f"branch `{head}` is not ai/*")
         if not refs:
-            problems.append("no issue reference in body")
+            if dead_refs:
+                problems.append(
+                    f"closing keyword only inside code (#{dead_refs[0]}) — GitHub ignores it"
+                )
+            else:
+                problems.append("no issue reference in body")
+        merged = bool(pull.get("merged_at"))
         for ref in refs:
             if ref == pull.get("number"):
                 problems.append(f"#{ref} is this PR")
@@ -99,6 +128,11 @@ def audit_repo(slug: str, limit: int) -> list[dict[str, Any]]:
                 continue
             if "pull_request" in issue:
                 problems.append(f"#{ref} is a pull request, not an issue")
+                continue
+            if merged and issue.get("state") != "closed":
+                problems.append(
+                    f"merged but linked #{ref} is still open (closing keyword ignored?)"
+                )
 
         rows.append({
             "repo": slug,
