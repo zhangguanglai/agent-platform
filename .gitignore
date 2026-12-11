@@ -1,10 +1,10 @@
-# 平台运行产物（可重建，不入库）
+# 骞冲彴杩愯浜х墿锛堝彲閲嶅缓锛屼笉鍏ュ簱锛�
 build/
 .tmp/
 *.log
 *.tmp
 
-# 密钥与数据（硬约束：永不提交）
+# 瀵嗛挜涓庢暟鎹紙纭害鏉燂細姘镐笉鎻愪氦锛�
 .env
 .env.*
 !.env.example
@@ -25,15 +25,27 @@ venv/
 .pytest_cache/
 .ruff_cache/
 
-# 编辑器 / 系统
+# 缂栬緫鍣� / 绯荤粺
 .idea/
 .vscode/
 Thumbs.db
 desktop.ini
 
-# 本地会话记忆（MemSearch 索引，属机器本地状态，不入库）
+# 鏈湴浼氳瘽璁板繂锛圡emSearch 绱㈠紩锛屽睘鏈哄櫒鏈湴鐘舵€侊紝涓嶅叆搴擄級
 .memsearch/
 
-# 追踪栈数据库备份（含用户与 API Key 元数据，不入库）
-# ����ǰ���ݣ������ݿ�/��ԿԪ���ݣ���ֹ��⣩
+# 杩借釜鏍堟暟鎹簱澶囦唤锛堝惈鐢ㄦ埛涓� API Key 鍏冩暟鎹紝涓嶅叆搴擄級
+# 升级前备份（含数据库/密钥元数据，禁止入库）
 observability/tracing/backups/
+# 临时脚本与抓取目录（一次性分析/PR 组装用，不入库）
+tmp-*
+tmp_*
+tmp/
+tmp-chunks/
+
+# 运行日志（可重建）
+logs/
+
+# 运行时产物目录（watcher / recovery / task-to-pr 落盘）
+evals/results/recovery/
+evals/results/task-to-pr/
