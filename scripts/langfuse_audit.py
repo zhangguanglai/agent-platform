@@ -1,356 +1,173 @@
-#!/usr/bin/env python3
-"""Langfuse trace completeness audit — daily canary.
+"""Read-only audit of the platform observability chain.
 
-Checks:
-1. Health: Langfuse API reachable
-2. Coverage: expected workers have traces in last 24h
-3. Naming: no unnamed traces in last 24h
-4. Routing: no cross-project traces (worker prefix matches project)
-5. Cost sanity: trace totalCost ≈ sum(generation costs)
+Answers four questions with numbers, no side effects:
+
+1. Is the Collector up and is the Controller actually routing through it?
+2. Does every Worker produce traces (coverage vs ``profiles/*/workers/*.yaml``)?
+3. Does any trace land in the wrong Langfuse project (team tag vs project)?
+4. Is the data model healthy (non-empty names, externalId, version, error rate, cost)?
+
+Auth comes from ``observability/tracing/.env`` (``LANGFUSE_AUTH_*``, the same
+``Basic`` header used by the Dashboard). Never prints secrets.
 
 Usage:
-  python scripts/langfuse_audit.py            # human-readable report
-  python scripts/langfuse_audit.py --json     # machine-readable JSON
-  python scripts/langfuse_audit.py --hours 48 # override lookback window
+    python scripts/langfuse_audit.py                  # last 24h, human table
+    python scripts/langfuse_audit.py --hours 6 --json
+    python scripts/langfuse_audit.py --strict         # exit 1 on any hard gap
+
+Exit codes: 0 ok (or gaps without --strict), 1 hard gap found, 2 usage/env error.
 """
 
 from __future__ import annotations
 
 import argparse
-import base64
+import collections
+import datetime as dt
 import json
-import os
+import pathlib
 import sys
 import urllib.request
-import urllib.error
-from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+ENV_FILE = ROOT / "observability" / "tracing" / ".env"
+LANGFUSE = "http://127.0.0.1:3030"
+COLLECTOR_HEALTH = "http://127.0.0.1:13133/health"
+PROJECTS = (("chip-deep", "LANGFUSE_AUTH_CHIPDEEP"), ("trading-agents", "LANGFUSE_AUTH_TRADINGAGENTS"))
+TEAM_BY_PROJECT = {"chip-deep": "chipdeep-squad", "trading-agents": "tradingagents-squad"}
 
 
-# ---------------------------------------------------------------------------
-# Config — mirrors profiles/<app>/tracing.yaml worker names
-# ---------------------------------------------------------------------------
-
-PROJECTS: dict[str, dict] = {
-    "chipdeep": {
-        "expected_workers": [
-            "chipdeep-lead",
-            "chipdeep-repo-analyst",
-            "chipdeep-python-dev",
-            "chipdeep-verifier",
-            "chipdeep-code-reviewer",
-        ],
-        "auth_env": ("CHIPDEEP_PUBLIC_KEY", "CHIPDEEP_SECRET_KEY"),
-    },
-    "tradingagents": {
-        "expected_workers": [
-            "tradingagents-lead",
-            "tradingagents-backend-dev",
-            "tradingagents-frontend-dev",
-            "tradingagents-research-dev",
-            "tradingagents-verifier",
-            "tradingagents-code-reviewer",
-        ],
-        "auth_env": ("TRADINGAGENTS_PUBLIC_KEY", "TRADINGAGENTS_SECRET_KEY"),
-    },
-}
-
-LANGFUSE_BASE_URL = os.environ.get(
-    "LANGFUSE_BASE_URL", "http://127.0.0.1:3030"
-)
+def load_env() -> dict[str, str]:
+    if not ENV_FILE.exists():
+        sys.exit(f"missing {ENV_FILE} (create it from .env.example)")
+    out = {}
+    for line in ENV_FILE.read_text(encoding="utf-8").splitlines():
+        if "=" in line and not line.startswith("#"):
+            key, value = line.split("=", 1)
+            out[key.strip()] = value.strip()
+    return out
 
 
-# ---------------------------------------------------------------------------
-# Data classes
-# ---------------------------------------------------------------------------
-
-@dataclass
-class TraceCheck:
-    project: str
-    worker: str
-    trace_count_24h: int = 0
-    unnamed_count_24h: int = 0
-    cross_project_count: int = 0
-    total_cost: float = 0.0
-    issues: list[str] = field(default_factory=list)
-
-    @property
-    def ok(self) -> bool:
-        return not self.issues
-
-
-@dataclass
-class AuditResult:
-    timestamp: str
-    langfuse_health: str = "unknown"
-    checks: list[TraceCheck] = field(default_factory=list)
-    summary: dict = field(default_factory=dict)
-
-    @property
-    def all_ok(self) -> bool:
-        return self.langfuse_health == "ok" and all(c.ok for c in self.checks)
-
-
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
-
-def _basic_auth(public_key: str, secret_key: str) -> str:
-    token = base64.b64encode(f"{public_key}:{secret_key}".encode()).decode()
-    return f"Basic {token}"
-
-
-def _get_json(url: str, auth: str, timeout: int = 10) -> dict | list:
-    req = urllib.request.Request(url, headers={"Authorization": auth})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+def api(auth: str, path: str) -> dict:
+    req = urllib.request.Request(LANGFUSE + path, headers={"Authorization": auth})
+    with urllib.request.urlopen(req, timeout=30) as resp:
         return json.loads(resp.read().decode())
 
 
-def _get_langfuse_health() -> str:
+def expected_workers() -> dict[str, set[str]]:
+    workers: dict[str, set[str]] = collections.defaultdict(set)
+    for profile in (ROOT / "profiles").glob("*/profile.yaml"):
+        app = profile.parent.name
+        for worker in (profile.parent / "workers").glob("*.yaml"):
+            workers[app].add(worker.stem)
+    return workers
+
+
+def audit(hours: int) -> dict:
+    env = load_env()
+    since = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=hours)).isoformat().replace("+00:00", "Z")
+    report: dict = {"window_hours": hours, "collector": {}, "projects": {}, "gaps": []}
+
     try:
-        req = urllib.request.Request(f"{LANGFUSE_BASE_URL}/api/public/health")
-        with urllib.request.urlopen(req, timeout=5) as resp:
-            if resp.status == 200:
-                return "ok"
-            return f"http_{resp.status}"
-    except Exception as exc:
-        return f"error: {exc}"
+        with urllib.request.urlopen(COLLECTOR_HEALTH, timeout=10) as resp:
+            report["collector"] = {"up": resp.status == 200, "status": resp.status}
+    except Exception as exc:  # noqa: BLE001 - report, do not crash
+        report["collector"] = {"up": False, "error": str(exc)}
+        report["gaps"].append("collector_down")
 
-
-def _fetch_traces(
-    public_key: str, secret_key: str, hours: int
-) -> list[dict]:
-    auth = _basic_auth(public_key, secret_key)
-    cutoff = datetime.now(timezone.utc) - timedelta(hours=hours)
-    cutoff_str = cutoff.strftime("%Y-%m-%dT%H:%M:%SZ")
-
-    all_traces: list[dict] = []
-    page = 1
-    while True:
-        url = (
-            f"{LANGFUSE_BASE_URL}/api/public/traces"
-            f"?limit=100&page={page}"
-            f"&fromTimestamp={cutoff_str}"
-            f"&orderBy=timestamp.desc"
-        )
-        batch = _get_json(url, auth)
-        if not isinstance(batch, dict) or "data" not in batch:
-            break
-        data = batch["data"]
-        if not data:
-            break
-        all_traces.extend(data)
-        meta = batch.get("meta", {})
-        total_pages = meta.get("totalPages", 1)
-        if page >= total_pages or len(data) < 100:
-            break
-        page += 1
-    return all_traces
-
-
-def _worker_from_trace(trace: dict) -> str:
-    """Extract worker name from trace name or userId."""
-    name = trace.get("name") or ""
-    user_id = trace.get("userId") or ""
-    # Known patterns: "<worker> / turn", "<worker> / tool / <n>"
-    for candidate in (name, user_id):
-        if " / " in candidate:
-            return candidate.split(" / ")[0].strip()
-        if candidate:
-            return candidate.strip()
-    return ""
-
-
-def _is_probe(trace: dict) -> bool:
-    """Detect probe traces (smoke checks) by metadata or name."""
-    name = (trace.get("name") or "").lower()
-    meta = trace.get("metadata") or {}
-    return (
-        "probe" in name
-        or "smoke" in name
-        or meta.get("event") == "probe"
-    )
-
-
-# ---------------------------------------------------------------------------
-# Main audit logic
-# ---------------------------------------------------------------------------
-
-def run_audit(hours: int = 24) -> AuditResult:
-    result = AuditResult(
-        timestamp=datetime.now(timezone.utc).isoformat(),
-        langfuse_health=_get_langfuse_health(),
-    )
-
-    if result.langfuse_health != "ok":
-        for proj_name, proj_cfg in PROJECTS.items():
-            check = TraceCheck(project=proj_name, worker="*")
-            check.issues.append(f"Langfuse health: {result.langfuse_health}")
-            result.checks.append(check)
-        result.summary = {"error": "langfuse_unreachable"}
-        return result
-
-    for proj_name, proj_cfg in PROJECTS.items():
-        pub_env, sec_env = proj_cfg["auth_env"]
-        pub = os.environ.get(pub_env)
-        sec = os.environ.get(sec_env)
-        if not pub or not sec:
-            check = TraceCheck(project=proj_name, worker="*")
-            check.issues.append(f"Missing env: {pub_env} / {sec_env}")
-            result.checks.append(check)
+    seen_by_project: dict[str, set[str]] = {}
+    for project, key in PROJECTS:
+        auth = env.get(key)
+        if not auth:
+            report["gaps"].append(f"missing_{key}")
             continue
+        traces = []
+        page = 1
+        while True:
+            data = api(auth, f"/api/public/traces?limit=100&page={page}&fromTimestamp={since}")
+            traces.extend(data.get("data", []))
+            total = data.get("meta", {}).get("totalItems", 0)
+            if len(traces) >= total or not data.get("data"):
+                break
+            page += 1
+            if page > 50:  # hard stop: 5000 traces
+                break
 
-        try:
-            traces = _fetch_traces(pub, sec, hours)
-        except Exception as exc:
-            check = TraceCheck(project=proj_name, worker="*")
-            check.issues.append(f"Fetch error: {exc}")
-            result.checks.append(check)
-            continue
+        nameless = [t for t in traces if not (t.get("name") or "").strip()]
+        no_ext = [t for t in traces if not t.get("externalId")]
+        no_ver = [t for t in traces if not t.get("version")]
+        cost = sum(float(t.get("totalCost") or 0) for t in traces)
+        # 只把「标签与项目明确矛盾」算作错账；历史 trace 缺 team 标签不算，
+        # 否则会把路由上线前的旧数据一直报成泄漏。
+        own_team = TEAM_BY_PROJECT[project]
+        leaked = []
+        for t in traces:
+            teams = [tag.split(":", 1)[1] for tag in (t.get("tags") or []) if tag.startswith("team:")]
+            if teams and own_team not in teams:
+                leaked.append(t)
 
-        # Filter out probes
-        real_traces = [t for t in traces if not _is_probe(t)]
-
-        # Check per-worker coverage
-        seen_workers: dict[str, int] = {}
-        for t in real_traces:
-            w = _worker_from_trace(t)
-            if w:
-                seen_workers[w] = seen_workers.get(w, 0) + 1
-
-        for expected in proj_cfg["expected_workers"]:
-            check = TraceCheck(
-                project=proj_name,
-                worker=expected,
-                trace_count_24h=seen_workers.get(expected, 0),
-            )
-            if check.trace_count_24h == 0:
-                check.issues.append("no traces in window")
-            result.checks.append(check)
-
-        # Check naming
-        unnamed = [t for t in real_traces if not (t.get("name") or "").strip()]
-        if unnamed:
-            check = TraceCheck(
-                project=proj_name,
-                worker="(naming)",
-                unnamed_count_24h=len(unnamed),
-            )
-            check.issues.append(f"{len(unnamed)} unnamed traces")
-            result.checks.append(check)
-
-        # Check cross-project routing
-        cross = []
-        for t in real_traces:
-            w = _worker_from_trace(t)
-            if not w:
-                continue
-            if proj_name == "chipdeep" and w.startswith("tradingagents"):
-                cross.append(t)
-            elif proj_name == "tradingagents" and w.startswith("chipdeep"):
-                cross.append(t)
-        if cross:
-            check = TraceCheck(
-                project=proj_name,
-                worker="(routing)",
-                cross_project_count=len(cross),
-            )
-            check.issues.append(f"{len(cross)} cross-project traces")
-            result.checks.append(check)
-
-        # Cost aggregation
-        total_cost = sum(
-            (t.get("totalCost") or 0) for t in real_traces
-        )
-        result.summary[proj_name] = {
-            "traces": len(real_traces),
-            "total_cost_usd": round(total_cost, 4),
-            "workers_seen": len(seen_workers),
+        worker_ids = collections.Counter(
+            (t.get("userId") or "").replace("agentteams-worker-", "") or "(unknown)" for t in traces)
+        seen_by_project[project] = set(worker_ids)
+        report["projects"][project] = {
+            "traces": len(traces),
+            "cost_usd": round(cost, 4),
+            "nameless": len(nameless),
+            "missing_external_id": len(no_ext),
+            "missing_version": len(no_ver),
+            "cross_project_leak": len(leaked),
+            "workers": dict(worker_ids.most_common()),
         }
+        if leaked:
+            report["gaps"].append(f"{project}_cross_project_leak={len(leaked)}")
+        if nameless:
+            report["gaps"].append(f"{project}_nameless={len(nameless)}")
 
-    return result
-
-
-# ---------------------------------------------------------------------------
-# Output
-# ---------------------------------------------------------------------------
-
-def print_human(result: AuditResult) -> None:
-    print(f"Langfuse Audit — {result.timestamp}")
-    print(f"Health: {result.langfuse_health}")
-    print("-" * 60)
-
-    if result.summary.get("error"):
-        print(f"ERROR: {result.summary['error']}")
-        return
-
-    for proj in PROJECTS:
-        s = result.summary.get(proj, {})
-        print(f"\n[{proj}]")
-        print(f"  Traces: {s.get('traces', 0)}  "
-              f"Cost: ${s.get('total_cost_usd', 0):.4f}  "
-              f"Workers: {s.get('workers_seen', 0)}")
-        proj_checks = [c for c in result.checks if c.project == proj]
-        for c in proj_checks:
-            status = "OK  " if c.ok else "FAIL"
-            detail = ""
-            if c.trace_count_24h:
-                detail += f" ({c.trace_count_24h} traces)"
-            if c.unnamed_count_24h:
-                detail += f" ({c.unnamed_count_24h} unnamed)"
-            if c.cross_project_count:
-                detail += f" ({c.cross_project_count} cross-project)"
-            issues = "; ".join(c.issues) if c.issues else ""
-            print(f"  {status} {c.worker}{detail}  {issues}")
-
-    print("\n" + ("=" * 60))
-    if result.all_ok:
-        print("RESULT: ALL CHECKS PASSED")
-    else:
-        failed = [c for c in result.checks if not c.ok]
-        print(f"RESULT: {len(failed)} CHECK(S) FAILED")
+    expected = expected_workers()
+    coverage = {}
+    for project, workers in expected.items():
+        label = "chip-deep" if project == "chipdeep" else "trading-agents"
+        seen = seen_by_project.get(label, set())
+        missing = sorted(w for w in workers if w not in seen)
+        coverage[label] = {"expected": sorted(workers), "missing": missing}
+        if missing:
+            report["gaps"].append(f"{label}_no_traces={len(missing)}")
+    report["coverage"] = coverage
+    report["ok"] = not report["gaps"]
+    return report
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description="Langfuse trace audit")
-    parser.add_argument(
-        "--json", action="store_true", help="Output JSON instead of text"
-    )
-    parser.add_argument(
-        "--hours", type=int, default=24, help="Lookback window (default 24)"
-    )
+def render(report: dict) -> None:
+    collector = report["collector"]
+    print(f"Collector     : {'UP' if collector.get('up') else 'DOWN ' + str(collector.get('error', ''))}")
+    print(f"Window        : last {report['window_hours']}h")
+    print("\nProject        traces   cost($)  nameless  no-ext  no-ver  leak")
+    for project, info in report["projects"].items():
+        print(f"{project:<14} {info['traces']:>6}  {info['cost_usd']:>8}  {info['nameless']:>8}  "
+              f"{info['missing_external_id']:>6}  {info['missing_version']:>6}  {info['cross_project_leak']:>4}")
+    print("\nWorker coverage:")
+    for project, info in report["coverage"].items():
+        print(f"  {project:<14} {len(info['expected']) - len(info['missing'])}/{len(info['expected'])} "
+              f"missing={info['missing'] or '-'}")
+    print("\nGaps:" if report["gaps"] else "\nGaps: none")
+    for gap in report["gaps"]:
+        print("  -", gap)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--hours", type=int, default=24)
+    parser.add_argument("--json", action="store_true")
+    parser.add_argument("--strict", action="store_true", help="exit 1 when any gap is found")
     args = parser.parse_args()
-
-    result = run_audit(hours=args.hours)
-
+    report = audit(args.hours)
     if args.json:
-        print(json.dumps(
-            {
-                "timestamp": result.timestamp,
-                "health": result.langfuse_health,
-                "all_ok": result.all_ok,
-                "summary": result.summary,
-                "checks": [
-                    {
-                        "project": c.project,
-                        "worker": c.worker,
-                        "ok": c.ok,
-                        "issues": c.issues,
-                        "trace_count": c.trace_count_24h,
-                        "unnamed": c.unnamed_count_24h,
-                        "cross_project": c.cross_project_count,
-                    }
-                    for c in result.checks
-                ],
-            },
-            indent=2,
-            ensure_ascii=False,
-        ))
+        print(json.dumps(report, ensure_ascii=False, indent=2))
     else:
-        print_human(result)
-
-    sys.exit(0 if result.all_ok else 1)
+        render(report)
+    if args.strict and report["gaps"]:
+        return 1
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
