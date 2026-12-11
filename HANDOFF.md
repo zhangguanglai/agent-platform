@@ -847,6 +847,10 @@ L2（补丁）只给 `prepare-skills` 竞态与「跳过分支加一行 trace」
 48. **合并不自动关 issue：closing 关键字被反引号包住（2026-12-11 修复门禁）**。PR #89/#91 合并后 #88/#90 仍 open：两个 body 的首行分别是 `` `Closes #88`：… `` 与 `` `Closes #90`：… ``，关键字只出现在行内代码里，GitHub 的 closing keyword 解析会跳过代码块与行内代码，所以合并没有触发关闭；`pr-guard` 的正则直接在原文上匹配，把这类写法放行了。已给 #88/#90 各发说明评论并手工置 `state=closed, state_reason=completed`。防复发四件事：① `check_pr_issue.py` 先剥离围栏与行内代码再匹配，没有正文引用但有代码引用时报「closing keyword is only inside code (inline `code` or a fence); GitHub ignores it…」并给出改法；② 新增 `--selftest`（6 个纯逻辑用例，不联网），`pr-guard.yml` 在真正检查前先跑它；③ `scripts/flow_audit.py` 同步改造，并对「merged but linked #N is still open」报违规，作为合并后的兜底（这次就是靠人工发现的，以后靠脚本）；④ `docs/delivery-flow-guard.md` 写明「关键字不能写进反引号/代码块」，并把审计层补上 merged-but-open 这条。闭环：issue #92 → `ai/pr-guard-code-span` → PR #93（`Closes #92`）。
 
 
+49. **依赖机器人的 PR 被 guard 误杀；eslint 10 的 @eslint/js 缺失（2026-12-11）**。trading_agents 三个 dependabot PR（#48/#49/#50）都红，两类原因：① pr-guard 对 bot 只豁免了分支前缀，仍要求 Closes #N，而 dependabot 正文永远没有 issue → 三个 PR 的 guard 全红；② eslint 9 曾自带 @eslint/js，升到 10 后该包不再随 eslint 安装，而 rontend/eslint.config.js 直接 import js from '@eslint/js'，于是 
+pm ci 后 lint 报 ERR_MODULE_NOT_FOUND（#50）；③ typescript 7.0.2 与 @typescript-eslint@8.75.0 的 peer 	ypescript <6.1.0 冲突，
+pm ci 直接 ERESOLVE（#49）。处置：guard 对 bot 跳过分支+issue 两条规则（本轮 PR，含文档）；#50 在 dependabot 分支补 @eslint/js@^10.0.1 并按 npmjs 手改 lock（本地 eslint 10 lint 0 error、	sc --noEmit 通过），推回该分支重跑；#49 因上游 peer 未支持 TS7，关闭 PR 并在 dependabot.yml 加 	ypescript 的 major ignore，等 @typescript-eslint 支持后再开。教训：升级 PR 的「CI 红」要先分清是**门禁误杀**还是**依赖真坏**，前者修平台、后者修业务仓或关 PR，不要用 --legacy-peer-deps 掩盖。
+
 ### 6.2 业务层
 
 1. `chip-deep` 是已冻结的观察工具，**不要**让 Agent 新增因子、改 `base_stars`、改策略结论。
