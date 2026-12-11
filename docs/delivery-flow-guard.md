@@ -29,6 +29,8 @@
 
 脚本自带 `--selftest`（6 个纯逻辑用例，不联网），CI 里在真正检查前先跑一遍，防止有人改坏正则。
 
+**依赖机器人例外**：`dependabot[bot]` / `renovate[bot]` / `github-actions[bot]` 的分支名与正文都是自动生成的，没有 issue 可关联，因此这两条规则对它们跳过（真正的前置条件是「依赖升级本身能过 CI」）。2026-12-11 之前 guard 对 dependabot PR 报 `PR body has no Closes #N`，三个升级 PR 常红，已按此规则修正。
+
 任何一条不满足 → job 失败，并在 PR 上留 `::error::` 注释说明违反了 delivery-flow 的第几步。
 
 配套的仓库设置（一次性，由管理员开启）：
