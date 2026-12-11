@@ -3,8 +3,11 @@
 平台自带的 Tracing 页面只负责**展示和配置**，不提供存储：Controller 保存可观测配置，
 Worker 通过 OTLP 把 span 发出去，Dashboard 查 Langfuse。三者缺一，页面就是空的。
 
-这个目录补齐本机缺的存储层。**Worker 直接 OTLP 打 Langfuse，不经过 Collector** —— 少一个故障点，
-Langfuse 自带 `/api/public/otel` 入口（Basic 认证），实测可用。
+这个目录补齐本机缺的存储层。**Worker 的 OTLP 先到本目录的 OTel Collector，再由它按
+`service.name` 分流到两个 Langfuse 项目**（Controller `mode=collector`，Collector 地址
+`http://agentteams-otel-collector:4318`）。Collector 负责鉴权头、脱敏、持久化队列与
+fail-closed 路由，细节见 `otel-config.yaml` 顶部注释；为什么不让 Worker 直连见本文
+「两个应用、两个 Langfuse 项目」一节。
 
 ## 版本与升级（v3 → v4）
 
@@ -266,3 +269,38 @@ docker compose --env-file .env down -v     # 连数据一起删
 ```
 
 `.env` 已被 `.gitignore` 忽略；**不要**把任何 Key 写进 compose 或文档。
+
+## 2026-12-11 排障：Collector 崩溃 → 全平台 trace 断流
+
+**现象**：12-10 15:59（+08）之后 Langfuse 再无新 trace，两个项目都停在旧数据。
+
+**根因（两条，叠加）**：
+
+1. `otel-config.yaml` 里的 `filter/unknown` 用了 `traces.exclude`，0.131.0 已不认这个键，
+   Collector 启动即 `cannot unmarshal` 崩溃（`RestartCount=147`，`docker ps` 显示 Restarting）。
+2. 同一份改动把鉴权改成 `X-Langfuse-Public-Key / X-Langfuse-Secret-Key`，而 Langfuse 的
+   `/api/public/otel` 只认 `Authorization: Basic <base64(pk:sk)>`；即便配置能启动也会 401。
+   实测：`X-Langfuse-*` → 401 `Invalid credentials`；`Authorization: Basic …` → 200。
+
+**修复**：拆掉 `filter/unknown` 与 `attributes/app`，路由改成显式白名单 + `traces/quarantine`
+默认管线（未知应用只进 debug，不落任何业务项目）；鉴权回到 `.env` 的 `LANGFUSE_AUTH_*`
+（含 `Basic ` 前缀的完整头），compose 原样映射为 `CHIPDEEP_AUTHORIZATION` /
+`TRADINGAGENTS_AUTHORIZATION`；`file_storage` 加 `create_directory`，Collector 以 root 运行
+（否则建不了队列目录）；发布 `127.0.0.1:13133` 供健康检查。
+
+**验证（2026-12-11 12:08 +08）**：
+
+```powershell
+docker compose up -d --no-deps otel-collector
+curl.exe -s http://127.0.0.1:13133/health                    # Server available
+python scripts/chat_probe.py chipdeep-lead "…" 90            # chip-deep 项目出现 turn
+python scripts/chat_probe.py tradingagents-lead "…" 90       # trading-agents 项目出现 turn
+python scripts/langfuse_audit.py --hours 1                   # Collector UP，无跨项目标签矛盾
+```
+
+**回归防线**：`python scripts/langfuse_audit.py --strict` 把「Collector 不在跑」「项目间标签
+矛盾」「某项目 24h 内零 Worker」判成非零退出，可挂到 schtasks / CI。
+
+**仍未解决（见 `docs/langfuse-audit-2026-12-10.md` §4）**：trace 空名、无 `externalId`/
+`version`、TA 3 个开发 Worker 无数据、历史 28 条错账 trace — 需要改 Controller/DSH 侧
+的属性注入，不在本目录范围内。

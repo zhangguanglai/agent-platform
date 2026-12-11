@@ -231,3 +231,28 @@
 ---
 
 *本报告为 AI 架构师自动审计生成，数据基于 2026-12-10 10:00 左右的 Langfuse API 查询快照。*
+
+---
+
+## 6. 2026-12-11 复核：链路断流的发现与修复
+
+**发现**：上述 Phase 1 的改动（PR #75 引入）把 Collector 配置改坏了，12-10 15:59 起
+**全平台 trace 断流**：`filter/unknown` 使用 `traces.exclude`（0.131.0 不支持）导致
+Collector 崩溃重启 147 次；即使修好 unmarshal，鉴权头改成 `X-Langfuse-Public-Key` 也会 401
+（Langfuse OTLP 只认 `Authorization: Basic`）。Controller 是 `mode=collector`，Collector 是
+唯一出口 → 两个项目同时归零。
+
+**已修复（2026-12-11）**：
+
+| 项 | 修复 | 验证 |
+|:--|:--|:--|
+| Collector 启动 | 去掉无效 `filter/unknown`/`attributes/app`；显式白名单路由 + `traces/quarantine` | `docker ps` Up、`/health` 200 |
+| 鉴权 | 回到 `Authorization: Basic <base64(pk:sk)>`（`LANGFUSE_AUTH_*` 原样注入） | 两项目各收到一条真实 turn |
+| 队列持久化 | `create_directory` + root 运行，队列目录可写 | 重启后队列保留 |
+| 健康可见 | 发布 `127.0.0.1:13133` | `curl` 返回 available |
+| 回归防线 | 新增只读审计 `scripts/langfuse_audit.py`（`--strict` 非零退出） | 本地跑通 |
+
+**当前数据面仍缺（优先级不变）**：trace 空名 5 条（历史）、`externalId`/`version` 覆盖 0、
+TA 3 个开发 Worker 无 trace、28 条历史 TA 错账 trace 未迁移、无 scores/datasets、无预算告警。
+这些需要 Controller/DSH 注入属性（`task_id`/`version`/`externalId`）与业务侧评分回写，
+列为下一轮 P0/P1。
