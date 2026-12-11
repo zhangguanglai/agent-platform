@@ -115,6 +115,9 @@ services:
   otel-collector:
     image: otel/opentelemetry-collector-contrib:0.131.0
     command: ["--config=/etc/otel/config.yaml"]
+    # file_storage 的持久卷由 docker 以 root:root 0755 创建，而 otelcol 镜像默认以
+    # 10001 运行，建不了队列目录；本地栈用 root 跑，换取「重启后队列可回放」。
+    user: "0:0"
     networks:
       default:
         aliases: [agentteams-otel-collector]
@@ -122,14 +125,15 @@ services:
       - ./otel-config.yaml:/etc/otel/config.yaml:ro
       - otel-file-storage:/var/lib/otelcol/file_storage
     environment:
-      CHIPDEEP_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:?set LANGFUSE_PUBLIC_KEY in .env}
-      CHIPDEEP_SECRET_KEY: ${LANGFUSE_SECRET_KEY:?set LANGFUSE_SECRET_KEY in .env}
-      TRADINGAGENTS_PUBLIC_KEY: ${LANGFUSE_TA_PUBLIC_KEY:?set LANGFUSE_TA_PUBLIC_KEY in .env}
-      TRADINGAGENTS_SECRET_KEY: ${LANGFUSE_TA_SECRET_KEY:?set LANGFUSE_TA_SECRET_KEY in .env}
+      # langfuse OTLP 入口要完整的 `Authorization: Basic <base64(pk:sk)>` 头。
+      CHIPDEEP_AUTHORIZATION: ${LANGFUSE_AUTH_CHIPDEEP:?set LANGFUSE_AUTH_CHIPDEEP in .env}
+      TRADINGAGENTS_AUTHORIZATION: ${LANGFUSE_AUTH_TRADINGAGENTS:?set LANGFUSE_AUTH_TRADINGAGENTS in .env}
     depends_on:
-      - langfuse-web
+      langfuse-web:
+        condition: service_started
     ports:
       - "127.0.0.1:4318:4318"
+      - "127.0.0.1:13133:13133"
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:13133/health"]
       interval: 10s
